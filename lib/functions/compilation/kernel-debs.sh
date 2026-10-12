@@ -412,6 +412,34 @@ function kernel_package_callback_linux_dtb() {
 	mkdir -p "${package_directory}/boot/"
 	run_host_command_logged cp -rp "${tmp_kernel_install_dirs[INSTALL_DTBS_PATH]}" "${package_directory}/boot/dtb-${kernel_version_family}"
 
+	# Optionally trim the packaged DTB set to a keep-list: SDK kernel trees
+	# build DTBs for every reference board (hundreds of MB unpacked), which
+	# overflows the small /boot partitions production images use.
+	# KERNEL_DTB_PACKAGE_KEEP, when set, is a whitespace-separated list of
+	# glob paths relative to the dtbs root, e.g.
+	# 'rockchip/rk3576-recomputer-rk3576-devkit.dtb'; everything else is
+	# pruned and empty directories are removed.
+	if [[ -n "${KERNEL_DTB_PACKAGE_KEEP:-}" ]]; then
+		display_alert "Trimming packaged DTBs to keep-list" "${KERNEL_DTB_PACKAGE_KEEP}" "info"
+		(
+			cd "${package_directory}/boot/dtb-${kernel_version_family}" || exit 0
+			local dtb_file dtb_pattern dtb_keep
+			find . -type f -print0 | while IFS= read -r -d '' dtb_file; do
+				dtb_keep="no"
+				dtb_file="${dtb_file#./}"
+				for dtb_pattern in ${KERNEL_DTB_PACKAGE_KEEP}; do
+					# shellcheck disable=SC2254 # patterns, not expressions
+					case "${dtb_file}" in
+						${dtb_pattern}) dtb_keep="yes"; break ;;
+					esac
+				done
+				[[ "${dtb_keep}" == "yes" ]] || rm -fv "${dtb_file}"
+			done
+			find . -mindepth 1 -type d -empty -delete
+			display_alert "Trimmed DTB dir size" "$(du -sh "${package_directory}/boot/dtb-${kernel_version_family}" | cut -f1)" "info"
+		)
+	fi
+
 	# Generate a control file
 	cat <<- CONTROL_FILE > "${package_DEBIAN_dir}/control"
 		Version: ${artifact_version}

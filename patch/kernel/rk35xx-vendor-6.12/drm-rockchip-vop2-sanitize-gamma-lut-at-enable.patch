@@ -1,0 +1,33 @@
+drm/rockchip: vop2: sanitize gamma LUT state at CRTC enable
+
+The DSP_LUT_EN bit powers up set and the LUT RAM holds random
+data. When neither the bootloader logo path nor userspace ever configures
+a gamma table, the kernel driver leaves the stale enabled LUT in place
+(atomic_enable only restores the table when gamma_lut_active is already
+true), so the whole output comes up color-tinted, with a tint that
+differs per video port and changes across power cycles.
+
+vop2_crtc_lut_dma_init() already fills vp->lut with an identity ramp at
+probe time for exactly this case, but never loads it. Load the table on
+enable when no LUT has been configured yet, which puts the pipeline in a
+known transparent state regardless of what the bootloader left behind.
+
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+@@ -12766,6 +12766,16 @@
+ 		vop2_crtc_load_lut(crtc);
+ 		vop2_cfg_done(crtc);
+ 		vop2_wait_for_fs_by_done_bit_status(vp);
++	} else if (vp->lut) {
++		/*
++		 * dsp_lut_en powers up set with random LUT RAM.
++		 * Without a bootloader logo path or userspace gamma table
++		 * the stale LUT tints the whole output. vp->lut holds the
++		 * identity ramp filled at probe; load it once to sanitize.
++		 */
++		vop2_crtc_load_lut(crtc);
++		vop2_cfg_done(crtc);
++		vop2_wait_for_fs_by_done_bit_status(vp);
+ 	}
+ 
+ 	if (vp->luma_avg_en)

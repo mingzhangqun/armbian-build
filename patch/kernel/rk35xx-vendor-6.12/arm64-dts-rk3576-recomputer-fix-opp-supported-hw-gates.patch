@@ -1,0 +1,93 @@
+arm64: dts: rockchip: fix opp-supported-hw gates and GPU IRQ names on the reComputer RK3576
+
+The GPU OPP table gates every entry with opp-supported-hw, resolved
+through the vendor PVTM/efuse path that only the Rockchip vendor Mali
+driver implements; panfrost never sets a supported-hw mask, so the
+OPP core filtered all entries ("no supported OPPs") and the GPU probe
+failed. Strip the gates and the vendor-only plumbing so the plain
+table applies to panfrost.
+
+The rkr1 SoC dtsi names the GPU interrupts after the vendor kbase
+binding ("GPU", "MMU", "JOB"); mainline panfrost looks them up
+lowercase by name and probe dies with "IRQ gpu not found" (-ENXIO)
+after clocks, regulator and OPPs all resolve. Override
+interrupt-names on the board node in place, keeping the positional
+mapping SPI349=gpu, SPI348=mmu, SPI347=job.
+
+The DMC OPP table trips over the same mainline rule from the other
+side: rockchip_system_monitor does not register a supported-hw mask,
+so every entry carrying opp-supported-hw is rejected and DDR devfreq
+never comes up ("no supported OPPs", probe -2). The 6.1 vendor core
+ignored these per-entry gates unless the table-level
+rockchip,supported-hw flag was present, which is why production 6.1
+works. Drop the gates on one variant group - both groups carry
+identical voltages per frequency.
+
+--- a/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
+@@ -368,6 +368,25 @@
+ };
+ 
+ &gpu {
++	/*
++	 * The rkr1 SoC dtsi names the GPU interrupts after the vendor kbase
++	 * binding ("GPU", "MMU", "JOB"); mainline panfrost looks them up
++	 * lowercase by name and probe dies with "IRQ gpu not found" (-ENXIO)
++	 * after clocks, regulator and OPPs all resolve. Rename in place,
++	 * keeping the positional mapping SPI349=gpu, SPI348=mmu, SPI347=job.
++	 */
++	interrupt-names = "gpu", "mmu", "job";
++	/*
++	 * 6.12 regressed this node to the vendor kbase binding: the clock
++	 * pair went through SCMI/BL31 ("clk_mali"/"clk_gpu") instead of the
++	 * plain CRU clock 6.1 shipped ("core"). panfrost on that shape
++	 * hard-freezes the SoC seconds after probe. Restore the 6.1
++	 * clocking: one CRU clock, mainline "core" name, kernel-side rates.
++	 */
++	/delete-property/ clocks;
++	/delete-property/ clock-names;
++	clocks = <&cru CLK_GPU>;
++	clock-names = "core";
+ 	mali-supply = <&vdd_gpu_s0>;
+ 	status = "okay";
+ };
+@@ -1211,3 +1230,39 @@
+ 		"", "", "", "";
+ };
+ 
++
++/* The SDK 6.12 GPU OPP table gates every entry with opp-supported-hw and
++ * derives the mask from the vendor PVTM/efuse machinery - that path is
++ * wired for the Rockchip vendor Mali driver. panfrost never sets a
++ * supported-hw mask, so the OPP core filters out every entry ("no
++ * supported OPPs") and the GPU probe fails. Strip the gates and the
++ * vendor-only plumbing so the plain table applies to panfrost. */
++&gpu_opp_table {
++	/delete-property/ nvmem-cells;
++	/delete-property/ nvmem-cell-names;
++	/delete-property/ rockchip,supported-hw;
++
++	opp-300000000 { /delete-property/ opp-supported-hw; };
++	opp-400000000 { /delete-property/ opp-supported-hw; };
++	opp-500000000 { /delete-property/ opp-supported-hw; };
++	opp-600000000 { /delete-property/ opp-supported-hw; };
++	opp-700000000 { /delete-property/ opp-supported-hw; };
++	opp-800000000 { /delete-property/ opp-supported-hw; };
++	opp-900000000 { /delete-property/ opp-supported-hw; };
++};
++
++/*
++ * 6.12's OPP core rejects every entry that carries opp-supported-hw
++ * when the consuming driver does not register a supported-hw mask
++ * (rockchip_system_monitor does not), which left the DMC without an
++ * OPP table ("no supported OPPs") and disabled DDR devfreq; the 6.1
++ * vendor core ignored these per-entry gates unless the table-level
++ * rockchip,supported-hw flag was present. Drop the gates on one
++ * variant group - both groups carry identical voltages per frequency.
++ */
++&dmc_opp_table {
++	opp-528000000 { /delete-property/ opp-supported-hw; };
++	opp-1068000000 { /delete-property/ opp-supported-hw; };
++	opp-1560000000 { /delete-property/ opp-supported-hw; };
++	opp-2736000000 { /delete-property/ opp-supported-hw; };
++};

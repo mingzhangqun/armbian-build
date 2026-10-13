@@ -1,0 +1,28 @@
+arm64: dts: rockchip: add GPU power domain clocks on the reComputer RK3576
+
+The GPU power domain needs its clocks referenced for the PMU idle/ack
+handshake to complete across power transitions - 6.1 carried the same
+two clocks on this node. With them the domain can be powered off and
+on normally by panfrost runtime PM, replacing the power-off skip
+workaround.
+
+--- a/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
+@@ -391,6 +391,17 @@
+ 	status = "okay";
+ };
+ 
++/*
++ * The GPU power domain needs its clocks referenced for the PMU idle/ack
++ * handshake to complete across power transitions (6.1 carried the same
++ * two clocks on this node); without them the power-on path times out.
++ */
++&power {
++	power-domain@RK3576_PD_GPU {
++		clocks = <&cru CLK_GPU>, <&cru PCLK_GPU_ROOT>;
++	};
++};
++
+ &iep {
+ 	status = "okay";
+ };

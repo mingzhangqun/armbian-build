@@ -1,0 +1,35 @@
+arm64: dts: rk3576: add vcm-max-current for recomputer camera lens nodes
+
+The dw9817/dw9800w lens nodes carry vcm-start-current/rated-current but
+no rockchip,vcm-max-current, so the dw9800w driver falls back to
+max_current = 1023 (the raw DAC full scale) and maps the 10..85 mA
+start/rated currents onto DAC steps 10..85 - about 7% of the VCM travel.
+The in-focus DAC band of the rpi-camera-v3 module for typical working
+distances sits well outside that slice, so AF moves the lens without
+ever reaching focus and the image stays defocused.
+
+Add the missing max-current (120, the value used by the in-tree
+reference boards): the DAC travel becomes ~85..725 and covers the
+focus band. This matches the behavior rkaiq's default VCM configuration
+(SET_VCM_CFG 480/768) provides on the production 6.1 stack, while
+keeping the device tree as the calibration source of truth.
+diff --git a/arch/arm64/boot/dts/rockchip/recomputer-rk3576-devkit-cam.dtsi b/arch/arm64/boot/dts/rockchip/recomputer-rk3576-devkit-cam.dtsi
+index 44bbb8f52..14acb535c 100644
+--- a/arch/arm64/boot/dts/rockchip/recomputer-rk3576-devkit-cam.dtsi
++++ b/arch/arm64/boot/dts/rockchip/recomputer-rk3576-devkit-cam.dtsi
+@@ -107,6 +107,7 @@ dw9817_0: dw9817@c {
+ 		rockchip,vcm-start-current = <10>;
+ 		rockchip,vcm-rated-current = <85>;
+ 		rockchip,vcm-step-mode = <5>;
++		rockchip,vcm-max-current = <120>;
+ 		rockchip,camera-module-facing = "back";
+ 
+ 	};
+@@ -172,6 +173,7 @@ dw9817_1: dw9817@c {
+ 		rockchip,vcm-start-current = <10>;
+ 		rockchip,vcm-rated-current = <85>;
+ 		rockchip,vcm-step-mode = <5>;
++		rockchip,vcm-max-current = <120>;
+ 		rockchip,camera-module-facing = "back";
+ 
+ 	};

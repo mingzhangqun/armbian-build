@@ -1,0 +1,96 @@
+media: i2c: dw9800w: keep device tree vcm cfg and support fixed-focus parking
+
+Two changes for camera modules that ship without AF calibration:
+
+- Keep the probe-time (device tree) start/rated currents when userspace
+  issues RK_VIDIOC_SET_VCM_CFG. The start/rated pair defines the VCM DAC
+  travel; rkaiq sends generic AF-algorithm defaults (480/768 in its
+  built-in configuration) at 3A start, which re-scopes the DAC band away
+  from the module's calibrated focus range and leaves the lens unable to
+  reach focus. Report success without applying; a per-module override
+  can still be done through the device tree.
+
+- Honor a new rockchip,vcm-fixed-dac property: when present, every
+  position request parks the lens at that DAC value. The recomputer
+  rpi-camera-v3 module is a fixed-focus product (its IQ disables AF)
+  and without calibration the AF algorithm parks the lens at arbitrary
+  positions, so the calibrated parking spot makes the picture sharp.
+diff --git a/drivers/media/i2c/dw9800w.c b/drivers/media/i2c/dw9800w.c
+index ebb6aada2..a764a7ae4 100644
+--- a/drivers/media/i2c/dw9800w.c
++++ b/drivers/media/i2c/dw9800w.c
+@@ -75,6 +75,7 @@ struct dw9800w_device {
+ 
+ 	u32 module_index;
+ 	const char *module_facing;
++	int fixed_dac;
+ 	struct rk_cam_vcm_cfg vcm_cfg;
+ 	struct mutex lock;
+ };
+@@ -262,12 +263,21 @@ static int dw9800w_set_pos(struct dw9800w_device *dev_vcm,
+ 	u32 is_busy, i;
+ 	int ret;
+ 
+-	range = dev_vcm->rated_current - dev_vcm->start_current;
+-	if (dest_pos >= dev_vcm->max_logicalpos)
+-		position = dev_vcm->start_current;
+-	else
+-		position = dev_vcm->start_current +
+-			   (range * (dev_vcm->max_logicalpos - dest_pos) / dev_vcm->max_logicalpos);
++	if (dev_vcm->fixed_dac >= 0) {
++		/*
++		 * Fixed-focus parking: the module ships without AF calibration
++		 * (and the IQ disables AF), so park the lens at the DAC position
++		 * calibrated in the device tree and ignore focus requests.
++		 */
++		position = dev_vcm->fixed_dac;
++	} else {
++		range = dev_vcm->rated_current - dev_vcm->start_current;
++		if (dest_pos >= dev_vcm->max_logicalpos)
++			position = dev_vcm->start_current;
++		else
++			position = dev_vcm->start_current +
++				   (range * (dev_vcm->max_logicalpos - dest_pos) / dev_vcm->max_logicalpos);
++	}
+ 
+ 	if (position > DW9800W_MAX_REG)
+ 		position = DW9800W_MAX_REG;
+@@ -444,16 +454,17 @@ static long dw9800w_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
+ 	} else if (cmd == RK_VIDIOC_SET_VCM_CFG) {
+ 		vcm_cfg = (struct rk_cam_vcm_cfg *)arg;
+ 
+-		if (vcm_cfg->start_ma == 0 && vcm_cfg->rated_ma == 0) {
+-			dev_err(&client->dev,
+-				"vcm_cfg err, start_ma %d, rated_ma %d\n",
+-				vcm_cfg->start_ma, vcm_cfg->rated_ma);
+-			return -EINVAL;
+-		}
+-		dev_vcm->vcm_cfg.start_ma = vcm_cfg->start_ma;
+-		dev_vcm->vcm_cfg.rated_ma = vcm_cfg->rated_ma;
+-		dev_vcm->vcm_cfg.step_mode = vcm_cfg->step_mode;
+-		dw9800w_update_vcm_cfg(dev_vcm);
++		/*
++		 * Keep the probe-time (device tree) calibrated currents. The
++		 * start/rated pair defines the VCM DAC travel; a generic
++		 * userspace override (e.g. AF algorithm defaults) re-scopes it
++		 * away from the module's calibrated focus band and leaves the
++		 * lens unable to reach focus. Report success without applying.
++		 */
++		dev_info(&client->dev,
++			 "keep dts vcm cfg %d/%d, ignore override %d/%d\n",
++			 dev_vcm->vcm_cfg.start_ma, dev_vcm->vcm_cfg.rated_ma,
++			 vcm_cfg->start_ma, vcm_cfg->rated_ma);
+ 	} else if (cmd == RK_VIDIOC_SET_VCM_MAX_LOGICALPOS) {
+ 		max_logicalpos = *(unsigned int *)arg;
+ 
+@@ -763,6 +774,10 @@ static int dw9800w_probe(struct i2c_client *client)
+ 	if (ret)
+ 		dev_err(&client->dev, "v4l2 async register subdev failed\n");
+ 
++	if (of_property_read_u32(np, "rockchip,vcm-fixed-dac",
++				 (unsigned int *)&dw9800w_dev->fixed_dac))
++		dw9800w_dev->fixed_dac = -1;
++
+ 	dw9800w_dev->max_current = max_current;
+ 	dw9800w_dev->vcm_cfg.start_ma = start_ma;
+ 	dw9800w_dev->vcm_cfg.rated_ma = rated_ma;

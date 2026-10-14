@@ -1,0 +1,26 @@
+kbuild: dtbs: restore unconditional DTC symbols for overlays
+
+The 6.1 SDK carried an unconditional "Overlay support" block in
+scripts/Makefile.lib (DTC_FLAGS += -@), so every base DTB shipped a
+__symbols__ node and u-boot could resolve overlay label references
+at boot. The 6.12 rework dropped it: -@ survives only under
+CONFIG_DTC_SYMBOLS (off) and for the empty base-dtb-y set, so base
+DTBs lost their symbol tables and boot-time "fdt apply" of the
+shipped devkit overlays cannot resolve &uart3 et al. Restore the
+block to make the packaged devkit overlays usable again, matching
+the 6.1 behavior.
+
+diff --git a/scripts/Makefile.dtbs b/scripts/Makefile.dtbs
+index 0194cc20f..192d503cf 100644
+--- a/scripts/Makefile.dtbs
++++ b/scripts/Makefile.dtbs
+@@ -91,6 +91,9 @@ $(call multi_depend, $(multi-dtb-y), .dtb, -dtbs)
+ DTC ?= $(objtree)/scripts/dtc/dtc
+ DTC_FLAGS += -Wno-unique_unit_address
+ 
++# Overlay support
++DTC_FLAGS += -@
++
+ # Generation of symbols for Android
+ ifeq ($(CONFIG_DTC_SYMBOLS),y)
+ DTC_FLAGS += -@

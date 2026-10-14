@@ -4,8 +4,8 @@ config:
   name: rk35xx-6.12
   kind: kernel
   type: vendor # or: vendor
-  branch: develop-6.12
-  last-known-good-tag: "" # none yet; bring-up in progress
+  branch: rk-6.12-rkr1
+  last-known-good-tag: "" # none yet; pin via SEEED_NEXT_KERNEL_BRANCH="commit:af5145720c4dbeb485ee0482b00fbd92bcd6f971" for reproducible builds
 
   # .dts files in these directories will be copied as-is to the build tree; later ones overwrite earlier ones.
   # This is meant to provide a way to "add a board DTS" without having to null-patch them in.

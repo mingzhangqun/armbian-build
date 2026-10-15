@@ -26,8 +26,9 @@ this board shipped with:
    defaults are -20 dB on the DAC and -95.5 dB on the ADC. Read them
    at probe like the vendor driver did; both boards ship 0xbf.
 
+
 diff --git a/sound/soc/codecs/es8311.c b/sound/soc/codecs/es8311.c
-index f557e33c2..f3fd6ff78 100644
+index f557e33c2..442e088c3 100644
 --- a/sound/soc/codecs/es8311.c
 +++ b/sound/soc/codecs/es8311.c
 @@ -12,6 +12,7 @@
@@ -51,7 +52,7 @@ index f557e33c2..f3fd6ff78 100644
  };
  
  static const DECLARE_TLV_DB_SCALE(es8311_adc_vol_tlv, -9550, 50, 0);
-@@ -765,6 +772,19 @@ static int es8311_set_bias_level(struct snd_soc_component *component,
+@@ -765,6 +772,36 @@ static int es8311_set_bias_level(struct snd_soc_component *component,
  	case SND_SOC_BIAS_ON:
  		break;
  	case SND_SOC_BIAS_PREPARE:
@@ -68,10 +69,27 @@ index f557e33c2..f3fd6ff78 100644
 +		    snd_soc_component_read(component, ES8311_ADC3) == 0x00)
 +			snd_soc_component_write(component, ES8311_ADC3,
 +						es8311->dt_adc_vol);
++		/* Keep the analog domain in normal operation and the ADC
++		 * clocks running during capture: the DAPM graph powers the
++		 * ADC module and the bias gens but leaves Analog power down
++		 * (SYS3 PDN_ANA=1, VMIDSEL stuck at startup) and the two ADC
++		 * clock bits clear, which digitizes a full-scale rail instead
++		 * of the microphone. The vendor driver kept REG01=0x3f and
++		 * REG0D=0x02 at all times.
++		 */
++		snd_soc_component_update_bits(component, ES8311_SYS3,
++					      1 << ES8311_SYS3_PDN_ANA_SHIFT |
++					      ES8311_SYS3_PDN_VMIDSEL_MASK,
++					      ES8311_SYS3_PDN_VMIDSEL_NORMAL_OPERATION);
++		snd_soc_component_update_bits(component, ES8311_CLKMGR1,
++					      (1 << ES8311_CLKMGR1_CLKADC_ON_SHIFT) |
++					      (1 << ES8311_CLKMGR1_ANACLKADC_ON_SHIFT),
++					      (1 << ES8311_CLKMGR1_CLKADC_ON_SHIFT) |
++					      (1 << ES8311_CLKMGR1_ANACLKADC_ON_SHIFT));
  		break;
  	case SND_SOC_BIAS_STANDBY:
  		if (snd_soc_component_get_bias_level(component) == SND_SOC_BIAS_OFF) {
-@@ -875,9 +895,21 @@ static int es8311_resume(struct snd_soc_component *component)
+@@ -875,9 +912,21 @@ static int es8311_resume(struct snd_soc_component *component)
  static int es8311_component_probe(struct snd_soc_component *component)
  {
  	struct es8311_priv *es8311;
@@ -93,7 +111,7 @@ index f557e33c2..f3fd6ff78 100644
  	es8311->mclk = devm_clk_get_optional(component->dev, "mclk");
  	if (IS_ERR(es8311->mclk)) {
  		dev_err(component->dev, "invalid mclk\n");
-@@ -895,6 +927,41 @@ static int es8311_component_probe(struct snd_soc_component *component)
+@@ -895,6 +944,41 @@ static int es8311_component_probe(struct snd_soc_component *component)
  	snd_soc_component_write(component, ES8311_SYS1, 0);
  	snd_soc_component_write(component, ES8311_SYS2, 0);
  
@@ -135,3 +153,4 @@ index f557e33c2..f3fd6ff78 100644
  	return 0;
  }
  
+

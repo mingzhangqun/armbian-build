@@ -1,0 +1,27 @@
+arm64: dts: rockchip: fix es8311 audio-routing for the mainline codec driver on the reComputer RK3588
+
+The 6.12 mainline es8311 driver renamed its DAPM widgets (DIFFERENTIAL
+OUT -> OUT, AMIC -> MIC1) but the board audio-routing still references
+the 6.1 Everest names. Every routing statement fails to connect
+("Failed to add route DIFFERENTIAL OUT -> Headphone" and friends) and
+the sound card never registers. Map the same connections to the
+mainline widget names, mirroring the RK3576 fix.
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts b/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
+index 548886e64..f9d499312 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
+@@ -284,10 +284,10 @@ es8311_sound: es8311-sound {
+ 		rockchip,codec = <&es8311>;
+         rockchip,audio-routing =
+             /* Playback path - Headphone from differential output */
+-            "Headphone", "DIFFERENTIAL OUT",
++            "Headphone", "OUT",
+             /* Capture path - Analog microphone */
+-            "AMIC", "Main Mic",
+-            "AMIC", "Headset Mic";
++            "MIC1", "Main Mic",
++            "MIC1", "Headset Mic";
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&hp_det &hp_con>;
+ 

@@ -1,0 +1,44 @@
+arm64: dts: rockchip: enable the panthor GPU with CRU clocks on the reComputer RK3588
+
+vendor-next ships no kbase/libmali userspace, so the GPU must come up
+through the mainline panthor KMD: disable the vendor kbase node and
+enable gpu_panthor with the regulator. panthor fully activating while
+its core clock is the dtsi's SCMI-assisted <&scmi_clk SCMI_CLK_GPU>
+wedges the whole SoC (BL31 v1.48 SCMI agent) - the same failure mode
+the RK3576 GPU bring-up hit on this firmware generation - so point all
+GPU clocks at plain CRU gates and keep only the CRU assigned rate; the
+panthor OPP table drives the frequency from there. Board-validated:
+panthor probes, identifies Mali-G610 and loads the CSF firmware with
+this shape, and wedges without it.
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts b/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
+index 548886e64..df72c8a4d 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3588-recomputer-rk3588-devkit.dts
+@@ -1217,7 +1217,26 @@ &cpu_b2 {
+ &gpu {
+ 	mali-supply = <&vdd_gpu_s0>;
+ 	mem-supply = <&vdd_gpu_mem_s0>;
++	status = "disabled";
++};
++
++/* vendor-next ships no kbase/libmali userspace, so the GPU comes up through
++ * the mainline panthor KMD. Panthor fully activating with the dtsi's
++ * SCMI-assisted core clock wedges the SoC (BL31 v1.48 SCMI agent) - the
++ * same failure the RK3576 GPU bring-up hit on this firmware generation -
++ * so run the GPU on plain CRU clocks and let the OPP table drive them. */
++&gpu_panthor {
+ 	status = "okay";
++	mali-supply = <&vdd_gpu_s0>;
++	/delete-property/ assigned-clocks;
++	/delete-property/ assigned-clock-rates;
++	/delete-property/ clocks;
++	/delete-property/ clock-names;
++	clocks = <&cru CLK_GPU>, <&cru CLK_GPU_COREGROUP>,
++		 <&cru CLK_GPU_STACKS>;
++	clock-names = "core", "coregroup", "stacks";
++	assigned-clocks = <&cru CLK_GPU>;
++	assigned-clock-rates = <200000000>;
+ };
+ 
+ &rknpu {

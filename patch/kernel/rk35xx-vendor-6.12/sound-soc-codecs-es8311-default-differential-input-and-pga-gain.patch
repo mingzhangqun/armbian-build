@@ -1,0 +1,137 @@
+sound: soc: codecs: es8311: vendor-parity reset, input and volume defaults
+
+Three gaps between the mainline es8311 driver and the vendor 6.1 driver
+this board shipped with:
+
+1. THE playback breakage: the chip requires a register-level soft
+   reset - the vendor driver asserts REG 0xfa, settles 20 ms and
+   releases it before anything else. The mainline driver never touches
+   0xfa, and on this board the chip keeps it at 0x01 (asserted): the
+   DAC digital input path then stays dead - verified through the
+   chip's own dac2adc loopback with every other playback-path register
+   matching the working 6.1 configuration, the SAI1 TX data correct
+   (SAI SDI0 loopback tap) and the I2S port alive. Releasing 0xfa
+   (i2c write of 0x00 on a live dead system) revived the path
+   instantly. Perform the assert/settle/release sequence at probe.
+
+2. The "Differential Source" mux stays at its register reset value
+   (Disabled), so the capture path never powers up; the vendor driver
+   selected Mic1p-Mic1n at probe ("ensure select Mic1p-Mic1n by
+   default", REG14 mask 0x30 value 0x10). Mirror that and apply the
+   optional adc-pga-gain DT property (0..10, 3 dB/step) the vendor
+   driver honored; both boards ship adc-pga-gain = <6> (18 dB).
+
+3. The DAC/capture volume defaults from DT (dac-volume / adc-volume,
+   0x00..0xff with 0xbf = 0 dB) are not consumed either; the reset
+   defaults are -20 dB on the DAC and -95.5 dB on the ADC. Read them
+   at probe like the vendor driver did; both boards ship 0xbf.
+
+diff --git a/sound/soc/codecs/es8311.c b/sound/soc/codecs/es8311.c
+index f557e33c2..f3fd6ff78 100644
+--- a/sound/soc/codecs/es8311.c
++++ b/sound/soc/codecs/es8311.c
+@@ -12,6 +12,7 @@
+ #include <linux/clk.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <sound/core.h>
+ #include <sound/pcm_params.h>
+@@ -33,6 +34,12 @@ struct es8311_priv {
+ 	bool provider;
+ 	unsigned int rates[ES8311_NUM_RATES];
+ 	struct snd_pcm_hw_constraint_list constraints;
++	/* DT volume defaults (dac-volume / adc-volume, 0xbf = 0 dB); the
++	 * chip reverts these registers to their power-on values on ADC/DAC
++	 * domain power transitions, so they are re-checked at BIAS_PREPARE.
++	 */
++	bool dt_dac_vol_set, dt_adc_vol_set;
++	unsigned int dt_dac_vol, dt_adc_vol;
+ };
+ 
+ static const DECLARE_TLV_DB_SCALE(es8311_adc_vol_tlv, -9550, 50, 0);
+@@ -765,6 +772,19 @@ static int es8311_set_bias_level(struct snd_soc_component *component,
+ 	case SND_SOC_BIAS_ON:
+ 		break;
+ 	case SND_SOC_BIAS_PREPARE:
++		/* Re-assert the DT volume defaults if the chip reverted them
++		 * to their power-on values on a domain power transition
++		 * (observed: ADC volume back to 0x00 after probe). Values
++		 * changed by userspace are left alone.
++		 */
++		if (es8311->dt_dac_vol_set &&
++		    snd_soc_component_read(component, ES8311_DAC2) == 0x97)
++			snd_soc_component_write(component, ES8311_DAC2,
++						es8311->dt_dac_vol);
++		if (es8311->dt_adc_vol_set &&
++		    snd_soc_component_read(component, ES8311_ADC3) == 0x00)
++			snd_soc_component_write(component, ES8311_ADC3,
++						es8311->dt_adc_vol);
+ 		break;
+ 	case SND_SOC_BIAS_STANDBY:
+ 		if (snd_soc_component_get_bias_level(component) == SND_SOC_BIAS_OFF) {
+@@ -875,9 +895,21 @@ static int es8311_resume(struct snd_soc_component *component)
+ static int es8311_component_probe(struct snd_soc_component *component)
+ {
+ 	struct es8311_priv *es8311;
++	unsigned int pga_gain, sys10, vol;
+ 
+ 	es8311 = snd_soc_component_get_drvdata(component);
+ 
++	/* Register-level soft reset (the vendor driver asserts REG 0xfa,
++	 * settles for 20 ms and releases it before anything else). Until
++	 * 0xfa is released the DAC digital input path stays dead - observed
++	 * through the chip's dac2adc loopback with every other playback
++	 * register matching the working configuration; the mainline driver
++	 * never touches this register.
++	 */
++	snd_soc_component_write(component, 0xfa, 0x01);
++	msleep(20);
++	snd_soc_component_write(component, 0xfa, 0x00);
++
+ 	es8311->mclk = devm_clk_get_optional(component->dev, "mclk");
+ 	if (IS_ERR(es8311->mclk)) {
+ 		dev_err(component->dev, "invalid mclk\n");
+@@ -895,6 +927,41 @@ static int es8311_component_probe(struct snd_soc_component *component)
+ 	snd_soc_component_write(component, ES8311_SYS1, 0);
+ 	snd_soc_component_write(component, ES8311_SYS2, 0);
+ 
++	/* Select the differential analog input (Mic1p-Mic1n) by default, as
++	 * the vendor 6.1 driver does; the "Differential Source" mux would
++	 * otherwise stay disabled at its reset value and the capture path
++	 * never powers up. Apply the optional adc-pga-gain DT property
++	 * (0..10, 3 dB/step) that the vendor driver honored as well.
++	 */
++	sys10 = 0x10; /* SYS10 LINESEL: Mic1p-Mic1n */
++	if (!device_property_read_u32(component->dev, "adc-pga-gain", &pga_gain) &&
++	    pga_gain <= ES8311_SYS10_PGAGAIN_MAX)
++		sys10 |= pga_gain;
++	snd_soc_component_update_bits(component, ES8311_SYS10, 0x3f, sys10);
++
++	/* Volume defaults from DT, as the vendor driver wrote them
++	 * (dac-volume / adc-volume, 0x00..0xff with 0xbf = 0 dB; the reset
++	 * defaults are -20 dB on the DAC and -95.5 dB on the ADC). */
++	if (!device_property_read_u32(component->dev, "dac-volume", &vol) &&
++	    vol <= ES8311_DAC2_VOLUME_MAX) {
++		es8311->dt_dac_vol_set = true;
++		es8311->dt_dac_vol = vol;
++		snd_soc_component_write(component, ES8311_DAC2, vol);
++	}
++	if (!device_property_read_u32(component->dev, "adc-volume", &vol) &&
++	    vol <= ES8311_ADC3_VOLUME_MAX) {
++		es8311->dt_adc_vol_set = true;
++		es8311->dt_adc_vol = vol;
++		snd_soc_component_write(component, ES8311_ADC3, vol);
++	}
++
++	dev_info(component->dev,
++		 "probe defaults: dac-volume read=%d val=%#x, adc-volume read=%d val=%#x, dac reg=%#x adc reg=%#x sys10=%#x\n",
++		 device_property_read_u32(component->dev, "dac-volume", &vol),
++		 vol, device_property_read_u32(component->dev, "adc-volume", &vol),
++		 vol, snd_soc_component_read(component, ES8311_DAC2),
++		 snd_soc_component_read(component, ES8311_ADC3), sys10);
++
+ 	return 0;
+ }
+ 

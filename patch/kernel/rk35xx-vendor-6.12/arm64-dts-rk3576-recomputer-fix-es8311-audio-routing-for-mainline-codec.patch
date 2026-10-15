@@ -1,0 +1,51 @@
+arm64: dts: rk3576: fix es8311 audio-routing for the mainline codec driver
+
+rk-6.12-rkr1 (and develop-6.12 before it) replaced the vendor Everest
+es8311 codec driver with the mainline rewrite (Copyright 2024 Matteo
+Martelli). The DAPM widget names changed: the output widget
+"DIFFERENTIAL OUT" became "OUT" and the input widget "AMIC" became
+"MIC1" (sound/soc/codecs/es8311.c:230-312). The recomputer devkit DTS
+audio-routing, restored byte-for-byte from 6.1, still references the
+Everest widget names, so during card registration every route fails:
+
+    rk-multicodecs es8311-sound: ASoC: Failed to add route DIFFERENTIAL OUT(*) -> Headphone
+    rk-multicodecs es8311-sound: ASoC: Failed to add route Main Mic -> AMIC(*)
+    rk-multicodecs es8311-sound: ASoC: Failed to add route Headset Mic -> AMIC(*)
+    rk-multicodecs es8311-sound: Failed to register card: -19
+
+snd_soc_dapm_add_route() returns -ENODEV for a missing widget and
+snd_soc_instantiate_card() aborts on of_dapm_routes (sound/soc/soc-core.c),
+so no es8311 sound card is registered at all (/proc/asound/cards only
+lists the HDMI and DP cards).
+
+Point the routing at the mainline driver widget names: playback
+"Headphone" <- "OUT" (the codec differential output stage feeding the
+headphone amp, switched by the machine driver hp-con-gpio), capture
+"MIC1" <- "Main Mic" / "Headset Mic". 6.1 (both the official
+rockchip-linux develop-6.1 and armbian rk-6.1-rkr7.2 trees) never had a
+problem here: its Everest driver used exactly these old widget names,
+verified byte-identical between both 6.1 trees.
+
+Apply to both rk3576-recomputer-rk3576-devkit.dts and
+rk3576-recomputer-rk3576-module-devkit.dts (same es8311-sound node).
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts b/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
+index 8e488e0ac..2c3bd5021 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3576-recomputer-rk3576-devkit.dts
+@@ -264,11 +264,11 @@ es8311_sound: es8311-sound {
+ 		rockchip,cpu = <&sai1>;
+ 		rockchip,codec = <&es8311>;
+         rockchip,audio-routing =
+-            /* Playback path - Headphone from differential output */
+-            "Headphone", "DIFFERENTIAL OUT",
++            /* Playback path - Headphone from codec differential output */
++            "Headphone", "OUT",
+             /* Capture path - Analog microphone */
+-            "AMIC", "Main Mic",
+-            "AMIC", "Headset Mic";
++            "MIC1", "Main Mic",
++            "MIC1", "Headset Mic";
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&hp_det &hp_con>;
+ 

@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Wed, 21 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: rk3588: move fdtoverlay_addr_r above the kernel image
+
+The vendor boot script (config/bootscripts/boot-seeed-rk35xx.cmd, shared
+by all branches) uses fdtoverlay_addr_r as its scratch load_addr and loads
+the panthor DTBO there *after* loading the kernel Image. The upstream
+rk3588 layout puts fdtoverlay_addr_r at 0x02000000 (32 MiB), but this
+board's vendor kernel Image is 44,526,080 bytes loaded at
+kernel_addr_r=0x00400000, so it spans 0x00400000..0x02e76a00 — the overlay
+load lands *inside* the kernel image, at file offset 0x1c00000 (28 MiB).
+
+That offset sits in the kernel's .BTF section (file offsets
+0x17ccadc..0x1f358b2 in the 6.1.115 vendor image; verified byte-for-byte).
+The 441-byte DTBO thus corrupts the running kernel's BTF data, and from
+then on *every* module load is rejected: the kernel log prints
+"failed to validate module [<name>] BTF: -22" and modprobe fails with
+EINVAL. On the board this silently breaks the whole module stack (overlay
+fs, zram, the PCIe NIC driver, ...); most visibly, the initramfs
+overlayroot hook cannot load "overlay", so it falls back to the raw rootfs
+and the userdata partition is never mounted or used.
+
+The shipping 2017.09 loader uses fdtoverlay_addr_r=0x08200000 on this
+board — above the kernel image end and below fdt_addr_r=0x08300000, far
+enough for any DTBO (the largest shipped overlay is < 1 MiB). Adopt the
+production value. boot.cmd's header comment already documents
+"RK3588: 0x08200000 (set in ENV_MEM_LAYOUT_SETTINGS)".
+
+Observed on hardware (A/B against the production loader, identical
+disk/image): production chain boots with overlayroot engaged
+(/media/root-ro + /media/root-rw on userdata); v5 chain boots to a raw
+87%-full rootfs with no userdata and no modules.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/include/configs/rk3588_common.h
++++ b/include/configs/rk3588_common.h
+@@ -39,7 +39,7 @@
+ 	"script_size_f=0x2000\0"	\
+ 	"pxefile_addr_r=0x00e00000\0"	\
+ 	"fdt_addr_r=0x08300000\0"	\
+-	"fdtoverlay_addr_r=0x02000000\0"	\
++	"fdtoverlay_addr_r=0x08200000\0"	\
+ 	"kernel_addr_r=0x00400000\0"	\
+ 	"ramdisk_addr_r=0x0a200000\0"	\
+ 	"kernel_comp_addr_r=0x05480000\0"	\

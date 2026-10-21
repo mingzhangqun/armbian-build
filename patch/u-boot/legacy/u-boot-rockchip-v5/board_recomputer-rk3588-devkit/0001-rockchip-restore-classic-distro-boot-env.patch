@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: rk3588: restore classic distro boot env
+
+rk3588 companion of 0006 (which covered rk3576 + the shared
+rockchip-common.h bootcmd): give rk3588_common.h the classic
+BOOT_TARGET_DEVICES list and BOOTENV in CFG_EXTRA_ENV_SETTINGS,
+mirroring the shipping 2017.09 loader's boot_targets order
+  usb0 mmc1 nvme0 nvme1 scsi0 mmc0 mtd2 mtd1 mtd0 pxe dhcp
+read back from the production SPI loader image
+(3588-no-sec-rkspi_loader.img, 2026-10-20), minus the mtd entries - those
+come from the 2017.09-specific "scan OS boot devices after SPI" board
+patch, which is not carried to the v5 tree. The mmc aliases on this tree
+are mmc0=sdhci (eMMC) / mmc1=sdmmc (SD); unlike the rk3576 board this one
+does ship an eMMC, so the mmc0 entry is a real fallback.
+
+Guarded by CONFIG_DISTRO_DEFAULTS so minimal non-booting configs (e.g. the
+Maskrom usbplug) skip it entirely - otherwise the config_distro_bootcmd.h
+guards fire there (USB boot target without CONFIG_CMD_USB).
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/include/configs/rk3588_common.h
++++ b/include/configs/rk3588_common.h
+@@ -45,12 +45,45 @@
+ 	"kernel_comp_addr_r=0x05480000\0"	\
+ 	"kernel_comp_size=0x2000000\0"
+ 
++/*
++ * Classic distro boot (boot.scr): scan devices in BOOT_TARGET_DEVICES order
++ * and run boot.scr from the first bootable one. The list mirrors the
++ * shipping 2017.09 loader's boot_targets (read back from the production
++ * SPI loader image, 2026-10-20):
++ *   usb0 mmc1 nvme0 nvme1 scsi0 mmc0 mtd2 mtd1 mtd0 pxe dhcp
++ * with the v5 mmc aliases (mmc0=sdhci eMMC controller / mmc1=sdmmc SD);
++ * the mtd entries come from the 2017.09-specific "scan OS boot devices
++ * after SPI" board patch, which is not carried to the v5 tree yet (SPI OS
++ * scan is a rescue path; the boot chain itself loads the FIT from SPI at
++ * the SPL level).
++ *
++ * Guarded by CONFIG_DISTRO_DEFAULTS: minimal non-booting configs (e.g. the
++ * Maskrom usbplug) do not select it and must not drag BOOTENV in, or the
++ * config_distro_bootcmd.h guards fire (USB boot target without CMD_USB).
++ */
++#if defined(CONFIG_DISTRO_DEFAULTS)
++#define BOOT_TARGET_DEVICES(func) \
++	func(USB, usb, 0) \
++	func(MMC, mmc, 1) \
++	func(NVME, nvme, 0) \
++	func(NVME, nvme, 1) \
++	func(SCSI, scsi, 0) \
++	func(MMC, mmc, 0) \
++	func(PXE, pxe, na) \
++	func(DHCP, dhcp, na)
++
++#include <config_distro_bootcmd.h>
++#define RK3588_DISTRO_BOOTENV	BOOTENV
++#else
++#define RK3588_DISTRO_BOOTENV	/* minimal configs (usbplug) carry no distro env */
++#endif
++
+ #define CFG_EXTRA_ENV_SETTINGS		\
+ 	"fdtfile=" CONFIG_DEFAULT_FDT_FILE "\0"	\
+ 	"partitions=" PARTS_DEFAULT	\
+ 	ENV_MEM_LAYOUT_SETTINGS		\
+ 	ROCKCHIP_DEVICE_SETTINGS	\
+-	"boot_targets=" BOOT_TARGETS "\0"
++	RK3588_DISTRO_BOOTENV
+ 
+ 
+ #define GICD_BASE                       0xfe600000

@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Seeed reComputer RK3588 Dev Kit — U-Boot specifics for the v5 tree.
+ *
+ * The SoC-level rk3588-u-boot.dtsi (vendor) is appended after the board DTS
+ * by the automatic -u-boot.dtsi mechanism; include it here so the overrides
+ * below come after it (dtc merge: last writer wins). It provides the nodes
+ * this chain's dts/upstream dtsi lacks (sfc + flash candidates, pcie2x1l2,
+ * combphy0_ps, sata0, ...) plus the mmc0=sdhci/mmc1=sdmmc and spi5=&sfc
+ * aliases, but no spl-boot-order (that lives in the EVB's own u-boot.dtsi).
+ *
+ * dtc resolves label references in file order, so everything referencing
+ * labels the SoC u-boot.dtsi only defines here (sfc, pcie2x1l2, rtl_eth0)
+ * lives in this file, not in the board dts.
+ */
+
+#include "rk3588-u-boot.dtsi"
+#include <dt-bindings/input/input.h>
+
+/ {
+	aliases {
+		ethernet0 = &rtl_eth0;
+	};
+
+	chosen {
+		/*
+		 * SPI NOR first (spi_nand label = flash@0, written back to NOR
+		 * below; spi_nor = the SoC dtsi's CS1 candidate): on this board
+		 * the SPI NOR is the golden loader medium — an inserted SD card
+		 * carries OS images and must never shadow the on-SoM FIT.
+		 * same-as-spl (SPI when booted from it), then SD, then eMMC.
+		 * The OS-stage scan order stays SD-first via the distro
+		 * boot_targets (0014) — this property only governs where the
+		 * SPL loads the FIT from.
+		 */
+		u-boot,spl-boot-order = &spi_nand, &spi_nor, "same-as-spl", &sdmmc, &sdhci;
+	};
+
+	/*
+	 * The board dts carries the adc-keys node with the mainline 1750000 uV
+	 * threshold. On this board the button shorts the SARADC channel to GND
+	 * when pressed (~0.02 V; released ~VREF), so 1750000 pulls VREF + noise
+	 * into the press window and can false-enter download mode. The
+	 * production 2017.09 dts ships 100000 uV with the measured rationale;
+	 * carry the same value here.
+	 */
+	adc-keys {
+		bootph-all;
+
+		button-vol-up {
+			bootph-all;
+			press-threshold-microvolt = <100000>;
+		};
+	};
+};
+
+/*
+ * Realtek RTL8125B, left Ethernet port, marked ETH0 on the enclosure. The
+ * reset line is called PCIE20_1_2_WAKEn_M1_L on the schematic, but it is
+ * wired to the controller's PERSTB pin. (pcie2x1l0/ETH1 and pcie2x1l1/
+ * M.2 x1 are absent from this chain; only pcie2x1l2 is re-declared by the
+ * SoC u-boot.dtsi.)
+ */
+&pcie2x1l2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie2_0_rst>;
+	reset-gpios = <&gpio3 RK_PD0 GPIO_ACTIVE_HIGH>;
+	vpcie3v3-supply = <&ext_3v3>;
+	/* The SoC u-boot.dtsi carries this node with mainline short reg-names
+	 * ("dbi"/"apb"), but the vendor pcie_dw_rockchip driver looks the
+	 * resources up by the vendor long names and bails with -ENODEV
+	 * otherwise (silent: no PCI host ever probes). Vendor tuple order is
+	 * pcie-apb=controller regs, pcie-dbi=window, config=last. */
+	reg-names = "pcie-dbi", "pcie-apb", "config";
+	status = "okay";
+
+	pcie@0,0 {
+		reg = <0x400000 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+		device_type = "pci";
+		bus-range = <0x41 0x4f>;
+
+		rtl_eth0: ethernet@0,0 {
+			compatible = "pci10ec,8125";
+			reg = <0x410000 0 0 0 0>;
+			local-mac-address = [00 00 00 00 00 00];
+		};
+	};
+};
+
+/*
+ * The SoC u-boot.dtsi declares flash@0 with the vendor "spi-nand" compatible
+ * at 80MHz; this board carries a SPI NOR. Write the correct compatible back
+ * so the mainline SPL SPI probe (SPL_SPI_LOAD) identifies it. Keep the
+ * 80MHz: it matches the production 2017.09 loader's SFC speed on this board
+ * (0010 clears stale DLL tuning windows per stage).
+ */
+&sfc {
+	pinctrl-names = "default";
+	pinctrl-0 = <&fspim2_pins>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <80000000>;
+		spi-rx-bus-width = <4>;
+		spi-tx-bus-width = <1>;
+		vcc-supply = <&vcc_3v3_s0>;
+	};
+};
+
+/* Make the USB Type-C port work with gadget/RockUSB (v5 chain node names). */
+&usbdrd3_0 {
+	status = "okay";
+};
+
+&usbdrd_dwc3_0 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	phys = <&u2phy0_otg>;
+	phy-names = "usb2-phy";
+	status = "okay";
+};
+
+&u2phy0 {
+	status = "okay";
+};
+
+&u2phy0_otg {
+	status = "okay";
+};
+
+/* So the Recovery button can work in the earliest phases. */
+&saradc {
+	bootph-pre-ram;
+};
+
+/* SFC pin mux for the SPL's SPI NOR reads. */
+&fspim2_pins {
+	bootph-pre-ram;
+	bootph-some-ram;
+};

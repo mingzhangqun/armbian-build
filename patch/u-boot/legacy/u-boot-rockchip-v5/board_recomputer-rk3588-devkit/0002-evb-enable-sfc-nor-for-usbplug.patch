@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: rk3588-evb: enable SFC SPI-NOR for the usbplug build
+
+The v5 usbplug defconfig (rk3588-usbplug_defconfig) builds against the
+rk3588-evb device tree, whose chain carries no enabled SFC flash node, so
+the resulting usbplug can only recover MMC/UFS. The reComputer RK3588
+keeps U-Boot in the on-SoM SPI NOR (fspi m2 pins, cs0), so Maskrom
+recovery needs the SFC + spi-nor node present in the usbplug's dtb.
+
+Enable sfc with the NOR flash node on the EVB's u-boot.dtsi, replacing
+the SoC u-boot.dtsi's two flash candidates (flash@0 "spi-nand", flash@1
+NOR) with the single NOR the board actually has on cs0. The delete+re-add
+is required, not just a compatible writeback: the Rockchip MTD block
+layer hands every SPI NOR the fixed devnum BLK_MTD_SPI_NOR, and with both
+candidates present the usbplug's recovery scan bound the empty cs1 node
+and never probed cs0 (observed on hardware: only flash@1's "unrecognized
+JEDEC id" prints, then the usbplug hangs). The block must live on the
+u-boot.dtsi side: the sfc label is only defined by the included
+rk3588s-u-boot.dtsi chain, and dtc resolves label references in file
+order. This only affects the usbplug build (the reComputer proper build
+uses its own board DTS). Paired with the
+recomputer-rk3588-devkit-usbplug defconfig, which keeps pinctrl-0 in the
+usbplug dtb (OF_REMOVE_PROPS no longer strips it) so the SFC pins are
+muxed by the usbplug itself rather than relying on BootROM state.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+index 9f8322e9196..10fe8d8c9c1 100644
+--- aa/arch/arm/dts/rk3588-evb-u-boot.dtsi
++++ bb/arch/arm/dts/rk3588-evb-u-boot.dtsi
+@@ -115,3 +115,28 @@
+ };
+ 
+ 
++
++/* Seeed reComputer RK3588: SPI NOR Maskrom recovery on the usbplug build.
++ * The SoC u-boot.dtsi declares two flash candidates (flash@0 as "spi-nand",
++ * flash@1 as NOR); the board has exactly one NOR on fspi m2 pins, cs0.
++ * Replace both with the single real flash: with two NOR candidates the
++ * usbplug's MTD scan binds the fixed BLK_MTD_SPI_NOR devnum to the empty
++ * cs1 node and never probes cs0 (observed on hardware: only flash@1's
++ * "unrecognized JEDEC id" prints, then hang). */
++&sfc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&fspim2_pins>;
++	status = "okay";
++
++	/delete-node/ flash@0;
++	/delete-node/ flash@1;
++
++	flash@0 {
++		bootph-all;
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <80000000>;
++		spi-tx-bus-width = <1>;
++		spi-rx-bus-width = <4>;
++	};
++};

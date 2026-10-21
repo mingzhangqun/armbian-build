@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Wed, 21 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: rk3588-evb: cap the usbplug eMMC at HS200
+
+The v5 usbplug build probes the upstream rk3588-evb DT, whose &sdhci node
+carries mmc-hs400-1_8v + mmc-hs400-enhanced-strobe. On the reComputer
+RK3588 the eMMC never survives the v5 mode negotiation with those caps:
+every attempt ends in CMD6 timeouts ("MMC error: The cmd index is 6, ret
+is -110") and the init gives up with "unable to select a mode", so no MMC0
+blk device exists and the Maskrom SwitchStorage to eMMC fails on the host
+("Bootdev if_type=72(UCLASS_MMC) num=0 toggle fail" / "Error:Switch
+Storage failed!"). The production 2017.09 usbplug works on this unit; its
+embedded DTB (decompiled and compared) caps the node at mmc-hs200-1_8v,
+matching every Seeed board dts (kernel and the v5 proper port).
+
+The usbplug is a Maskrom recovery/flashing path and does not need HS400
+throughput; drop the HS400(-ES) properties and advertise HS200-1.8V only.
+MMC_HS200_SUPPORT is already compiled in (selected by
+CONFIG_MMC_HS400_SUPPORT in the usbplug defconfig), so the DT cap is the
+only change needed.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/arch/arm/dts/rk3588-evb-u-boot.dtsi
++++ b/arch/arm/dts/rk3588-evb-u-boot.dtsi
+@@ -140,3 +140,17 @@
+ 		spi-rx-bus-width = <4>;
+ 	};
+ };
++
++/* Seeed reComputer RK3588: cap the usbplug's eMMC at HS200. The upstream
++ * EVB dts advertises HS400-ES, but this board's eMMC does not come up in
++ * HS400/HS400ES on the v5 stack (mode negotiation dies with repeated CMD6
++ * timeouts -> "unable to select a mode", so the Maskrom storage switch to
++ * eMMC fails). The production 2017.09 usbplug ships HS200-1.8V only and
++ * works on this unit; every Seeed board dts (kernel and the v5 proper port)
++ * likewise caps sdhci at HS200. The usbplug is a recovery/flashing path and
++ * does not need HS400 throughput. */
++&sdhci {
++	/delete-property/ mmc-hs400-1_8v;
++	/delete-property/ mmc-hs400-enhanced-strobe;
++	mmc-hs200-1_8v;
++};

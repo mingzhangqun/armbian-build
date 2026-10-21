@@ -61,6 +61,31 @@ if [[ "${seeed_ext_enable}" == "yes" ]]; then
 	SEEED_EXT_DIR="${SRC}/cache/sources/seeed_armbian_extension"
 	mkdir -p "${SRC}/extensions"
 	ln -sf "${SEEED_EXT_DIR}" "${SRC}/extensions/seeed_armbian_extension"
+
+	# vendor-next (v5 u-boot tree): adapt the pinned extension's
+	# rk-uboot-postprocess.sh via the patch files in extensions/files/:
+	# - seeed-ext-usbplug-v5.patch: the pinned usbplug prebuild targets the
+	#   2017.09 two-stage defconfig that the v5 tree does not carry; fork to
+	#   the v5 single-stage <board>-usbplug defconfig (with SPI NOR recovery),
+	#   and use the official-rkbin V5 ini layout for the rk3576 spl_loader.
+	# - seeed-ext-rk3588-v5-usbplug-path.patch: the rk3588 spl_loader hook
+	#   references the armbian/rkbin mirror layout (rk35/...); vendor-next
+	#   points RKBIN_DIR at the official repo (bin/rk35/... prefix).
+	# The extension cache is root-owned, so this only applies where writable
+	# (i.e. inside the build container, running as root); it is a no-op on the
+	# host-side config-dump passes. Idempotent via git reset + patch -N.
+	ext_target_script="${SEEED_EXT_DIR}/rk-uboot-postprocess/rk-uboot-postprocess.sh"
+	if compgen -G "${SRC}/extensions/files/seeed-ext-*.patch" >/dev/null && [[ -w "${ext_target_script}" ]]; then
+		# reset the cached working tree to the pristine tag first so the
+		# patches always apply cleanly; no-op on the read-only host-side
+		# passes.
+		git -C "${SEEED_EXT_DIR}" checkout -- . >/dev/null 2>&1 || true
+		for ext_patch in "${SRC}"/extensions/files/seeed-ext-*.patch; do
+			if patch -p1 -N -r - -d "${SEEED_EXT_DIR}" -i "$ext_patch" >/dev/null 2>&1; then
+				display_alert "seeed-extension" "applied $(basename "$ext_patch") to rk-uboot-postprocess" "debug"
+			fi
+		done
+	fi
 	enable_extension "seeed_armbian_extension"
 fi
-unset seeed_ext_enable
+unset seeed_ext_enable ext_target_script ext_patch

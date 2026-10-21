@@ -1,0 +1,16 @@
+index 7339a0d..03c79b5 100644
+--- aa/rk-uboot-postprocess/rk-uboot-postprocess.sh
++++ bb/rk-uboot-postprocess/rk-uboot-postprocess.sh
+@@ -196,7 +196,12 @@ RK3588EOF
+ 	# Default: rkbin-tools usbplug blob. An optional source-built artifact is
+ 	# prepared before the main U-Boot configuration, so this postprocess step
+ 	# never changes the final U-Boot build tree.
++	# Layout fork: vendor-next points RKBIN_DIR at the official
++	# rockchip-linux/rkbin checkout, which prefixes blobs with bin/
++	# (bin/rk35/...); BRANCH=vendor uses the armbian/rkbin mirror, which does
++	# not (rk35/...).
+ 	local usbplug_path="${RKBIN_DIR}/rk35/rk3588_usbplug_v1.11.bin"
++	[[ "${BRANCH:-}" == "vendor-next" ]] && usbplug_path="${RKBIN_DIR}/bin/rk35/rk3588_usbplug_v1.11.bin"
+ 	if [[ "${RK_COMPILE_USBPLUG:-no}" == "yes" ]]; then
+ 		[[ -f "${USBPLUG_BUILT_PATH:-}" ]] ||
+ 			exit_with_error "Prebuilt RK3588 USBPlug artifact is missing" "${USBPLUG_BUILT_PATH:-<unset>}"

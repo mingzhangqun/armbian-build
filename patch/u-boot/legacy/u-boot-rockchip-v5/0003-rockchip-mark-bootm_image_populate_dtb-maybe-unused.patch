@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Thu, 16 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: mark bootm_image_populate_dtb as maybe-unused
+
+arch/arm/mach-rockchip/bootm.c is vendor-only (not in mainline). Its
+static bootm_image_populate_dtb() is called only from board_do_bootm(),
+which is compiled out unless one of CONFIG_ANDROID_BOOT_IMAGE /
+CONFIG_ROCKCHIP_FIT_IMAGE / CONFIG_ROCKCHIP_UIMAGE is set. The
+mainline-style reComputer defconfig enables none of them, so the tree
+builds the file with -Werror=unused-function:
+
+    arch/arm/mach-rockchip/bootm.c:26:12: error: 'bootm_image_populate_dtb'
+    defined but not used [-Werror=unused-function]
+
+Annotate the helper with __maybe_unused, the standard U-Boot idiom for
+conditionally-used statics; no behavior change for the vendor
+configurations where the callers are enabled.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+diff --git a/arch/arm/mach-rockchip/bootm.c b/arch/arm/mach-rockchip/bootm.c
+index a36198f..3fe33dd 100644
+--- a/arch/arm/mach-rockchip/bootm.c
++++ b/arch/arm/mach-rockchip/bootm.c
+@@ -23,7 +23,7 @@ DECLARE_GLOBAL_DATA_PTR;
+ 
+ extern struct bootm_headers images;
+ 
+-static int bootm_image_populate_dtb(void *img)
++static int __maybe_unused bootm_image_populate_dtb(void *img)
+ {
+ 	ulong fdt_addr_r = env_get_ulong("fdt_addr_r", 16, 0);
+ 

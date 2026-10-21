@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Thu, 16 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: select binman when SPL is enabled (v5 backport)
+
+The v5 tree is based on U-Boot v2025.04, which predates mainline's
+"select BINMAN if SPL_OPTEE || SPL" on ARCH_ROCKCHIP. Without BINMAN,
+CONFIG_BUILD_TARGET defaults to "u-boot.itb" (Kconfig condition:
+!BINMAN && SPL_LOAD_FIT && ARCH_ROCKCHIP) whose make rule only exists
+for U_BOOT_ITS boards, so "make all" dies with:
+
+    No rule to make target 'u-boot.itb', needed by '.binman_stamp'
+
+Backport the upstream line verbatim: with BINMAN=y the BUILD_TARGET
+default no longer applies and "make all" assembles u-boot-rockchip.bin,
+u-boot-rockchip-spi.bin and u-boot.itb through binman, which is exactly
+what the mainline-style flow (UBOOT_TARGET_MAP with BL31=/ROCKCHIP_TPL=)
+expects. Vendor defconfigs that set CONFIG_BUILD_TARGET="" explicitly
+(rockchip EVB) are unaffected.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+ arch/arm/Kconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/Kconfig b/arch/arm/Kconfig
+index 111111111111..222222222222 100644
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -2177,6 +2177,7 @@ config ARCH_ROCKCHIP
+ config ARCH_ROCKCHIP
+ 	bool "Support Rockchip SoCs"
++	select BINMAN if SPL_OPTEE || SPL
+ 	select BLK
+ 	select DM
+ 	select DM_SERIAL
+ 	select ENABLE_ARM_SOC_BOOT0_HOOK

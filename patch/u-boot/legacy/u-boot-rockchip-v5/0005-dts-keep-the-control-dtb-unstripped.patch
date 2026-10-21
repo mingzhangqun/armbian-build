@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Thu, 16 Oct 2026 00:00:00 +0800
+Subject: [PATCH] dts: keep the control dtb unstripped (v5 backport)
+
+The v5 vendor tree routes the control dtb (dts/dt.dtb) through the
+SPL-style fdtgrep_u_boot + fdt_rm_props post-processing, which keeps only
+bootph-marked nodes. That strips the /binman node (and every non-bootph
+device node) from the dtb u-boot proper runs with, so binman fails with
+"Device tree 'u-boot.dtb' does not have a 'binman' node" and u-boot
+proper loses its full device view.
+
+Mainline keeps the control dtb as a plain copy ($(call if_changed,copy))
+and only strips the SPL dtb; restore that behavior. The copy command
+lives in scripts/Makefile.lib upstream (the v5 root Makefile defines its
+own cmd_copy which the dts sub-make does not see), so define it here.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+diff --git a/dts/Makefile b/dts/Makefile
+index 1e26866..51eee6e 100644
+--- a/dts/Makefile
++++ b/dts/Makefile
+@@ -36,17 +36,18 @@ $(obj)/dt-$(SPL_NAME).dtb: $(DTB) $(objtree)/tools/fdtgrep FORCE
+ 	mkdir -p $(dir $@)
+ 	$(call if_changed,fdtgrep)
+ 
+-ifeq ($(CONFIG_OF_DTB_PROPS_REMOVE),y)
+-$(obj)/dt-pre.dtb: $(DTB) FORCE
+-	$(call if_changed,fdtgrep_u_boot)
+-$(obj)/dt.dtb: $(obj)/dt-pre.dtb FORCE
+-	$(call if_changed,fdt_rm_props)
+-else
+-$(obj)/dt-pre.dtb: $(DTB) FORCE
+-	$(call if_changed,fdtgrep_u_boot)
+-$(obj)/dt.dtb: $(obj)/dt-pre.dtb FORCE
+-	$(call if_changed,shipped)
+-endif
++# The control dtb must stay a plain copy of the board dtb: the vendor
++# fdtgrep_u_boot post-processing (SPL-style bootph stripping) removes the
++# /binman node and all non-bootph device nodes from the dtb u-boot proper
++# runs with, which breaks the mainline binman flow. Mainline keeps the
++# control dtb unstripped (its cmd_copy lives in scripts/Makefile.lib,
++# which the dts sub-make sees; define it here so the v5 root-only
++# definition is not needed).
++quiet_cmd_copy = COPY    $@
++      cmd_copy = cp $< $@
++
++$(obj)/dt.dtb: $(DTB) FORCE
++	$(call if_changed,copy)
+ 
+ targets += dt.dtb
+ 

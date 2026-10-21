@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: set up serial number before macaddr
+
+rockchip_setup_macaddr() derives the MAC from env_get("cpuid#") on
+configs without the vendor partition (CONFIG_ROCKCHIP_VENDOR_PARTITION
+is off on the reComputer no-sec build). cpuid#/serial# are only set by
+rockchip_setup_serial_number(), which board_late_init() called *after*
+rockchip_setup_macaddr() - so on any boot where cpuid# is not already in
+the (SPI-flash) environment, the MAC setup saw an unset cpuid#, bailed
+out, and the ethernet driver fell back to a random MAC ("No valid MAC
+address found", different address each boot).
+
+Swap the two calls so the cpuid# is populated from the OTP first. The
+OTP read itself works (cpuid#=4e59363437... reads back fine); this is
+purely an ordering bug.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -284,12 +284,16 @@
+ 
+ int board_late_init(void)
+ {
+-#ifdef CONFIG_ROCKCHIP_SET_ETHADDR
+-	rockchip_setup_macaddr();
+-#endif
+ #ifdef CONFIG_ROCKCHIP_SET_SN
++	/* cpuid#/serial# must be set up first: rockchip_setup_macaddr() derives
++	 * the MAC from cpuid# on configs without the vendor partition, and reads
++	 * env_get("cpuid#") - so serial number setup has to run first, otherwise
++	 * the first boot after an env reset gets no (or a random) MAC. */
+ 	rockchip_setup_serial_number();
+ #endif
++#ifdef CONFIG_ROCKCHIP_SET_ETHADDR
++	rockchip_setup_macaddr();
++#endif
+ 	rockusb_download();
+ #ifdef CONFIG_ROCKCHIP_USB_BOOT
+ 	usb_boot_init();
+-- 
+2.43.0

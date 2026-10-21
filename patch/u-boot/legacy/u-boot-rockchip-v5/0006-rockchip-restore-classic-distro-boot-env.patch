@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Thu, 16 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: restore classic distro boot env for the v5 tree
+
+The v5 vendor tree bootstd-ified the rockchip headers: rockchip-common.h
+#undefs CONFIG_BOOTCOMMAND and redefines it from the vendor boot_*
+command chain (boot_gbl/boot_android/boot_fit), which the mainline-style
+reComputer defconfig does not enable — leaving the default environment
+with an empty bootcmd, so nothing autoboots, and without the
+distro_bootcmd/scan_dev_for_boot entries that the Armbian boot.scr flow
+(and the OTA environment tooling) rely on.
+
+Restore the classic distro boot for configurations that select
+CONFIG_DISTRO_DEFAULTS:
+- rockchip-common.h: bootcmd = "run distro_bootcmd" (takes precedence
+  over the vendor chain; the vendor branches stay for the vendor
+  defconfigs),
+- rk3576-common.h: the classic BOOT_TARGET_DEVICES list and BOOTENV in
+  CFG_EXTRA_ENV_SETTINGS, mirroring the shipping 2017.09 loader's
+  boot_targets order (usb0 mmc1 nvme0 nvme1 scsi0 mmc0 mtd* pxe dhcp,
+  read back from the production SPI loader image) with the v5 mmc
+  aliases (mmc0=sdhci eMMC controller / mmc1=sdmmc SD); the mtd entries
+  belong to the 2017.09-specific SPI-OS-scan board patch, not carried to
+  the v5 tree yet. BOOTENV provides boot_targets itself, so the
+  BOOT_TARGETS string override in rockchip-common.h is not appended.
+
+The distro env block is guarded by CONFIG_DISTRO_DEFAULTS so minimal
+non-booting configs (the Maskrom usbplug) skip it entirely - otherwise the
+config_distro_bootcmd.h guards fire there (USB boot target without CMD_USB).
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/include/configs/rk3576_common.h
++++ b/include/configs/rk3576_common.h
+@@ -54,10 +54,44 @@
+ 	"fdtoverlay_addr_r=0x52100000\0"	\
+ 	"kernel_comp_size=0x8000000\0"
+ 
++/*
++ * Classic distro boot (boot.scr): scan devices in BOOT_TARGET_DEVICES order
++ * and run boot.scr from the first bootable one. The list mirrors the
++ * shipping 2017.09 loader's boot_targets (read back from the production
++ * SPI loader image, 2026-10-16):
++ *   usb0 mmc1 nvme0 nvme1 scsi0 mmc0 mtd2 mtd1 mtd0 pxe dhcp
++ * with the v5 mmc aliases (mmc0=sdhci eMMC controller / mmc1=sdmmc SD);
++ * the board has no onboard eMMC, so the mmc0 entry fails fast, same as
++ * in production. The mtd entries come from the 2017.09-specific
++ * "scan OS boot devices after SPI" board patch, which is not carried to
++ * the v5 tree yet (SPI OS scan is a rescue path; the boot chain itself
++ * loads the FIT from SPI at the SPL level).
++ *
++ * Guarded by CONFIG_DISTRO_DEFAULTS: minimal non-booting configs (e.g. the
++ * Maskrom usbplug) do not select it and must not drag BOOTENV in, or the
++ * config_distro_bootcmd.h guards fire (USB boot target without CMD_USB).
++ */
++#if defined(CONFIG_DISTRO_DEFAULTS)
++#define BOOT_TARGET_DEVICES(func) \
++	func(USB, usb, 0) \
++	func(MMC, mmc, 1) \
++	func(NVME, nvme, 0) \
++	func(NVME, nvme, 1) \
++	func(SCSI, scsi, 0) \
++	func(MMC, mmc, 0) \
++	func(PXE, pxe, na) \
++	func(DHCP, dhcp, na)
++
++#include <config_distro_bootcmd.h>
++#define RK3576_DISTRO_BOOTENV	BOOTENV
++#else
++#define RK3576_DISTRO_BOOTENV	/* minimal configs (usbplug) carry no distro env */
++#endif
++
+ #define CFG_EXTRA_ENV_SETTINGS		\
+ 	"fdtfile=" CONFIG_DEFAULT_FDT_FILE "\0"	\
+ 	ENV_MEM_LAYOUT_SETTINGS		\
+ 	ROCKCHIP_DEVICE_SETTINGS	\
+-	"boot_targets=" BOOT_TARGETS "\0"
++	RK3576_DISTRO_BOOTENV
+ 
+ #endif /* __CONFIG_RK3576_COMMON_H */
+--- a/include/configs/rockchip-common.h
++++ b/include/configs/rockchip-common.h
+@@ -32,6 +32,14 @@
+ 
+ #undef CONFIG_BOOTCOMMAND
+ 
++#ifdef CONFIG_DISTRO_DEFAULTS
++/*
++ * Classic distro boot selected: autoboot scans boot_targets (from BOOTENV)
++ * and runs boot.scr. Takes precedence over the vendor boot_* command chain,
++ * which the mainline-style configurations do not enable anyway.
++ */
++#define CONFIG_BOOTCOMMAND		"run distro_bootcmd"
++#else
+ #ifdef CONFIG_CMD_BOOT_GBL
+ #define BOOTCMD_BOOT_GBL	"boot_gbl;"
+ #else
+@@ -70,6 +78,7 @@
+ 	BOOTCMD_BOOT_FIT			\
+ 	BOOTCMD_BOOT_SCAN
+ #endif
++#endif /* CONFIG_DISTRO_DEFAULTS */
+ #endif
+ 
+ #endif /* _ROCKCHIP_COMMON_H_ */
+-- 
+2.43.0

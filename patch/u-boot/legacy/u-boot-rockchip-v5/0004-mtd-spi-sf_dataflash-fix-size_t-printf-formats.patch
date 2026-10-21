@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Thu, 16 Oct 2026 00:00:00 +0800
+Subject: [PATCH] mtd: spi: sf_dataflash: fix size_t printf formats (v5 backport)
+
+drivers/mtd/spi/sf_dataflash.c prints size_t values with %x; on arm64
+size_t is unsigned long, so gcc raises -Werror=format (the tree builds
+with -Werror=format). Mainline fixed the four format strings to %zx
+(present in v2026.07); backport verbatim so the mainline-style
+reComputer defconfig (CONFIG_SPI_FLASH_DATAFLASH=y) builds.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+diff --git a/drivers/mtd/spi/sf_dataflash.c b/drivers/mtd/spi/sf_dataflash.c
+index 438eb36..9094e00 100644
+--- a/drivers/mtd/spi/sf_dataflash.c
++++ b/drivers/mtd/spi/sf_dataflash.c
+@@ -138,11 +138,11 @@ static int spi_dataflash_erase(struct udevice *dev, u32 offset, size_t len)
+ 	memset(dataflash->command, 0 , sizeof(dataflash->command));
+ 	command = dataflash->command;
+ 
+-	debug("%s: erase addr=0x%x len 0x%x\n", dev->name, offset, len);
++	debug("%s: erase addr=0x%x len 0x%zx\n", dev->name, offset, len);
+ 
+ 	div_u64_rem(len, spi_flash->page_size, &rem);
+ 	if (rem) {
+-		printf("%s: len(0x%x) isn't the multiple of page size(0x%x)\n",
++		printf("%s: len(0x%zx) isn't the multiple of page size(0x%x)\n",
+ 		       dev->name, len, spi_flash->page_size);
+ 		return -EINVAL;
+ 	}
+@@ -229,7 +229,7 @@ static int spi_dataflash_read(struct udevice *dev, u32 offset, size_t len,
+ 	memset(dataflash->command, 0 , sizeof(dataflash->command));
+ 	command = dataflash->command;
+ 
+-	debug("%s: erase addr=0x%x len 0x%x\n", dev->name, offset, len);
++	debug("%s: erase addr=0x%x len 0x%zx\n", dev->name, offset, len);
+ 	debug("READ: (%x) %x %x %x\n",
+ 	      command[0], command[1], command[2], command[3]);
+ 
+@@ -287,7 +287,7 @@ int spi_dataflash_write(struct udevice *dev, u32 offset, size_t len,
+ 	memset(dataflash->command, 0 , sizeof(dataflash->command));
+ 	command = dataflash->command;
+ 
+-	debug("%s: write 0x%x..0x%x\n", dev->name, offset, (offset + len));
++	debug("%s: write 0x%x..0x%zx\n", dev->name, offset, (offset + len));
+ 
+ 	pageaddr = ((unsigned)offset / spi_flash->page_size);
+ 	to = ((unsigned)offset % spi_flash->page_size);

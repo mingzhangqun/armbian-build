@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Mon, 19 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: spl-boot-order: skip the boot-device FDT injection
+
+The v5 tree added a rockchip override of spl_perform_fixups() that
+injects the boot device's ofpath into the FDT (/chosen/
+u-boot,spl-boot-device). On reComputer RK3576 this deadlocks the boot:
+once the SFC SPI-flash child is bound, the
+uclass_find_device_by_of_offset()/ofnode_get_path() lookup inside
+spl_decode_boot_device() never returns, and the board hangs silently
+after the FIT load, before the "Jumping to U-Boot ... via ARM Trusted
+Firmware" banner.
+
+The 2017.09 vendor generation (the production loader) has no such
+injection at all, and the property is not needed by the bootcmd-driven
+boot flow used on this board. Skip it. The root cause of the lookup
+loop is still open; tracked in the vendor-next bring-up notes.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/arch/arm/mach-rockchip/spl-boot-order.c
++++ b/arch/arm/mach-rockchip/spl-boot-order.c
+@@ -304,6 +304,12 @@
+ 	char boot_ofpath[512];
+ 	int chosen, ret;
+ 
++	/* Seeed rk3576 bring-up: skip boot-order FDT injection; it loops on
++	 * the bound SFC flash device's ofnode. Boot target comes from the
++	 * bootcmd environment, not from this property. */
++	(void)blob; (void)boot_ofpath; (void)chosen; (void)ret;
++	return;
++
+ 	/*
+ 	 * Inject the ofpath of the device the full U-Boot (or Linux in
+ 	 * Falcon-mode) was booted from into the FDT, if a FDT has been
+-- 
+2.43.0

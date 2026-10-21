@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: sfc: clear stale DLL window at controller init
+
+The DLL sampling window programmed by a previous boot stage survives
+into the next one - not even the controller reset clears it. On the
+reComputer RK3576 the v5 SPL tunes the SFC at its 74MHz flash clock and
+leaves SFC_DLL_CTRL0 = 0x8044 (SCLK_SMP_DLL | 68 cells); the proper
+stage runs the flash at 50MHz where no tuning is performed, so it keeps
+sampling with the stale 74MHz window and reads back garbage JEDEC IDs
+(observed "9c,00,10" / "1c,00,10", varying per boot), which breaks the
+SPI-flash environment and everything depending on it (fw_setenv, OTA).
+
+Verified on hardware: clearing SFC_DLL_CTRL0 at the proper stage makes
+the flash identify correctly again (ZB25LQ128, 5e 50 18). The vendor
+2017.09 driver never hits this because it has no DLL auto-tuning.
+
+Start every stage with the DLL bypassed; the tuning path re-arms it
+whenever the target speed actually requires it.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+ drivers/spi/rockchip_sfc.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+--- a/drivers/spi/rockchip_sfc.c
++++ b/drivers/spi/rockchip_sfc.c
+@@ -357,12 +357,26 @@
+ static int rockchip_sfc_init(struct rockchip_sfc *sfc)
+ {
+ 	u32 reg;
++	int i;
+ 
+ #if defined(CONFIG_SPL_BUILD)
+ 	printf("sfc cmd=%02xH(6BH-x4)\n", readl(sfc->regbase + SFC_CMD) & 0xFF);
+ #endif
+ 	writel(0, sfc->regbase + SFC_CTRL);
+ 	writel(0xFFFFFFFF, sfc->regbase + SFC_ICLR);
++	/*
++	 * The DLL sampling window programmed by a previous boot stage
++	 * (e.g. the SPL tuned for its own flash clock) survives into the
++	 * next one - not even the controller reset clears it. Sampling at
++	 * a different speed with a stale DLL window mis-reads the flash
++	 * (on the reComputer RK3576 the proper stage read back garbage
++	 * JEDEC IDs until the DLL was cleared). Start every stage with
++	 * the DLL bypassed; the tuning path re-arms it when the target
++	 * speed actually requires it.
++	 */
++	if (rockchip_sfc_get_max_dll_cells(sfc))
++		for (i = 0; i < SFC_MAX_CHIPSELECT_NUM; i++)
++			writel(0, sfc->regbase + i * SFC_CS1_REG_OFFSET + SFC_DLL_CTRL0);
+ 	rockchip_sfc_irq_mask(sfc, 0xFFFFFFFF);
+ 	if (rockchip_sfc_get_version(sfc) >= SFC_VER_4)
+ 		writel(SFC_LEN_CTRL_TRB_SEL, sfc->regbase + SFC_LEN_CTRL);
+-- 
+2.43.0

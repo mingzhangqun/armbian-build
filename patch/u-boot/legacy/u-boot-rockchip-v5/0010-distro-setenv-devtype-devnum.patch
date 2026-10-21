@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] distro: setenv devtype/devnum instead of bare assignments
+
+On this vendor tree the classic distro boot never reaches the boot
+device: the Rockchip bootdev code (arch/arm/mach-rockchip/bootdev.c,
+env_import_board()) pre-populates the *environment* with the scanned
+boot medium (devtype=mmc devnum=0 fallback when booting from SPI).
+
+The old hush parser (CONFIG_HUSH_OLD_PARSER) resolves ${devtype} with
+environment-first precedence, and the distro macros' bare assignments
+("devtype=nvme", "devnum=0") only create shell-local variables that
+never touch the environment - so the pre-set env value shadows them and
+scan_dev_for_boot_part() runs against the wrong device ("part list mmc
+0" instead of "nvme 0"), silently skipping the real boot medium.
+
+Worse, once the environment copy of devtype is gone (env default -a),
+the nvme leg *does* work off the shell-local, but the vendor bootm path
+(arch/arm/mach-rockchip/*) then reads env_get("devtype") == NULL at
+kernel handoff and dies on a NULL deref.
+
+Fix both by making the distro macros set devtype/devnum with setenv
+(environment, not shell-local), which both overrides the pre-set env
+value and feeds the vendor bootm path. Verified on reComputer RK3576:
+with setenv, "run distro_bootcmd" scans nvme0:1, runs boot.scr and
+boots the 6.12 kernel; the boot.scr also reads the correct
+armbian.bootdev=nvme from the environment.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+ include/config_distro_bootcmd.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+--- a/include/config_distro_bootcmd.h
++++ b/include/config_distro_bootcmd.h
+@@ -27,7 +27,7 @@
+ 
+ #define BOOTENV_SHARED_BLKDEV_BODY(devtypel) \
+ 		"if " #devtypel " dev ${devnum}; then " \
+-			"devtype=" #devtypel "; " \
++			"setenv devtype " #devtypel "; " \
+ 			"run scan_dev_for_boot_part; " \
+ 		"fi\0"
+ 
+@@ -39,7 +39,7 @@
+ 
+ #define BOOTENV_DEV_BLKDEV(devtypeu, devtypel, instance) \
+ 	"bootcmd_" #devtypel #instance "=" \
+-		"devnum=" #instance "; " \
++		"setenv devnum " #instance "; " \
+ 		"run " #devtypel "_boot\0"
+ 
+ #define BOOTENV_DEV_NAME_BLKDEV_NONE(devtypeu, devtypel, instance)
+@@ -402,7 +402,7 @@
+ #endif
+ #define BOOTENV_DEV_DHCP(devtypeu, devtypel, instance) \
+ 	"bootcmd_dhcp=" \
+-		"devtype=" #devtypel "; " \
++		"setenv devtype " #devtypel "; " \
+ 		BOOTENV_RUN_NET_USB_START \
+ 		BOOTENV_RUN_PCI_ENUM \
+ 		"if dhcp ${scriptaddr} ${boot_script_dhcp}; then " \
+-- 
+2.43.0

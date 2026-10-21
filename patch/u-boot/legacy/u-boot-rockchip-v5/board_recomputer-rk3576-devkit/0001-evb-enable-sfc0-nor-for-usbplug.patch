@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Tue, 20 Oct 2026 00:00:00 +0800
+Subject: [PATCH] rockchip: rk3576-evb: enable SFC SPI-NOR for the usbplug build
+
+The v5 usbplug defconfig (rk3576-usbplug_defconfig) builds against the
+rk3576-evb device tree, which ships SFC disabled and no flash node, so
+the resulting usbplug can only recover MMC/UFS. The reComputer RK3576
+keeps U-Boot in the on-SoM SPI NOR (ZB25LQ128 on fspi0 cs0), so Maskrom
+recovery needs the SFC + spi-nor node present in the usbplug's dtb.
+
+Enable sfc0 with the NOR flash node on the EVB tree. This only affects
+the usbplug build (the reComputer proper build uses its own board DTS);
+the EVB U-Boot proper build is not produced here. Paired with the
+recomputer-rk3576-devkit-usbplug defconfig, which keeps pinctrl-0 in the
+usbplug dtb (OF_REMOVE_PROPS no longer strips it) so the SFC pins are
+muxed by the usbplug itself rather than relying on BootROM state.
+
+Signed-off-by: Seeed Studio <techsupport@seeed.cc>
+---
+--- a/dts/upstream/src/arm64/rockchip/rk3576-evb.dts
++++ b/dts/upstream/src/arm64/rockchip/rk3576-evb.dts
+@@ -758,3 +758,18 @@
+ &usbdp_phy {
+ 	status = "okay";
+ };
++
++/* Seeed reComputer RK3576: enable SFC + SPI NOR so the Maskrom usbplug can
++ * recover the on-SoM SPI NOR (ZB25LQ128 on fspi0 cs0). */
++&sfc0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&fspi0_pins &fspi0_csn0>;
++	status = "okay";
++	flash@0 {
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <50000000>;
++		spi-tx-bus-width = <1>;
++		spi-rx-bus-width = <4>;
++	};
++};
+-- 
+2.43.0

@@ -692,6 +692,21 @@ function kernel_package_callback_linux_headers() {
 				tar -C . -xzf include/generated/.armbian-build.tar.gz
 				rm -f include/generated/.armbian-build.tar.gz
 			fi
+
+			# The restored build-time config also restores toolchain capability probes of the
+			# BUILD host's compiler. CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y makes the kernel
+			# Makefile emit -fmin-function-alignment= into KBUILD_CFLAGS; gcc older than 15
+			# rejects that option, so on target hosts with an older gcc every out-of-tree
+			# (DKMS) module build hard-fails with "unrecognized command-line option".
+			# The flag is not an ABI choice: without it kbuild falls back to
+			# -falign-functions= with the same CONFIG_FUNCTION_ALIGNMENT. Scrub the stale
+			# probe result, but only when the target host gcc really lacks the option.
+			if grep -q "^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y" include/config/auto.conf 2> /dev/null; then
+				if ! gcc -Werror -fmin-function-alignment=8 -x c -c /dev/null -o /dev/null &> /dev/null; then
+					echo "Target gcc lacks -fmin-function-alignment; dropping CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT from auto.conf (kbuild falls back to -falign-functions)."
+					sed -i 's/^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y$/# CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT is not set/' include/config/auto.conf
+				fi
+			fi
 		EOT_POSTINST_FINISH
 
 		# Now that the header tree is compiled, run the same header hooks Debian runs

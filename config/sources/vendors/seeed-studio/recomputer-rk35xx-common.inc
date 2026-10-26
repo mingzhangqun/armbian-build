@@ -597,3 +597,27 @@ function pre_umount_final_image__recomputer_armbianenv_backup() {
 		display_alert "$BOARD" "armbianEnv.txt.dist created"
 	fi
 }
+
+# Anchor root= resolution even when the boot disk registers later than the
+# initramfs init stage. 6.12 probes PCIe controllers in kthreads, so NVMe
+# routinely races the initramfs: it registered ~18ms after its link-up in the
+# burst, but that burst drifts boot-to-boot relative to init-top (board
+# evidence 2026-10-23: one boot lost the race, init-top at 16.8s with
+# /dev/nvme0n1 still absent, and the upstream extension's init-top
+# bootdev-root bails out on its one-shot disk check ("token disk ... not
+# present") — the unanchored root=UUID then resolves through udev
+# duplicate-UUID devlinks and the whole mount chain lands on eMMC. The fork
+# under packages/bsp/seeed/bootdev-anchor/ folds the disk-presence check into
+# the retry loop (10s, the same window the extension allows for its userdata
+# and boot anchors). Installed last so it overrides the extension's original
+# at the same path; drop once upstream waits for the token disk too.
+function pre_update_initramfs__896_recomputer_bootdev_root() {
+	[[ "${BRANCH}" == "vendor-next" ]] || return 0
+
+	local fork_src="${SRC}/packages/bsp/seeed/bootdev-anchor/armbian-bootdev-root"
+	if [[ -f "${fork_src}" ]]; then
+		install -D -m 0755 "${fork_src}" \
+			"${MOUNT}/etc/initramfs-tools/scripts/init-top/armbian-bootdev-root" || return 1
+		display_alert "$BOARD" "Installed init-top armbian-bootdev-root (disk-wait fork)" "info"
+	fi
+}

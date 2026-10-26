@@ -20,7 +20,12 @@
 # to the same extension content. Bump the pin via a regular PR when Seeed
 # cuts a new release tag.
 SEEED_EXTENSION_REPO="https://github.com/Seeed-Studio/seeed_armbian_extension"
-SEEED_EXTENSION_REF="tag:v1.1"
+# TEMP VALIDATION PIN (2026-10-23): dev-branch tip ea7e7c2 — carries the
+# multi-disk boot anchoring fixes (f98b2fe rootfs-stage hooks to SDCARD,
+# 63ad537 bind-userdata consumes the anchored ROOT + boot anchor record,
+# ed6aacb zz-seeed-mount-boot initramfs /boot mount). Matches the 1021
+# production image state. Revisit before cut: tag or keep commit-pinned.
+SEEED_EXTENSION_REF="commit:ea7e7c2bddb3c5c7d259e4c7a25d707c4dcecc2b"
 
 # Board-family hooks (post_family_config__recomputer_stage_kernel_patches
 # and friends) check this variable to gate Seeed-specific behavior; export

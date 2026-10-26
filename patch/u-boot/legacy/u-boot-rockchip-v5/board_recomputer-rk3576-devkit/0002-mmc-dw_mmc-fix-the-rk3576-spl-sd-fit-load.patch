@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seeed Studio <techsupport@seeed.cc>
+Date: Sun, 26 Oct 2026 00:00:00 +0800
+Subject: [PATCH] mmc: dw_mmc: fix the rk3576 SPL SD FIT load
+
+Board-verified failure modes on the reComputer RK3576 devkit (SPL FIT
+load from SD, u-boot.itb with a 16KB atf-1 + ~1MB u-boot loadable):
+
+- FIFO/PIO mode: the 16KB atf-1 read passes but the ~1MB u-boot read
+  dies with data errors; the wedged controller then times out even
+  CMD16, so every re-init retry fails and boot falls back to SPI.
+  The RX drain loop polled with dwmci_fifo_ready, which sleeps 200us
+  whenever it catches the FIFO empty mid-transfer; with a 1KB FIFO and
+  the card streaming at HS50 (25MB/s) one sleep overruns the FIFO and
+  loses data. Drain with a tight spin on the FIFO count instead,
+  guarded by the overall transfer timeout.
+- Both modes: a failed transfer left the CIU wedged (later commands
+  time out). Reset the controller and resume its internal clock on the
+  data-error path, like the shipping 2017.09 Rockchip driver does.
+- DMA/IDMAC mode: reads verify clean, but the IDMAC was left enabled
+  with its descriptor table on the SPL stack; posted descriptor
+  writebacks could land after the caller reused that memory. Quiesce
+  the IDMAC (BMOD software reset) at the START of the next transfer,
+  where the CIU is provably idle - resetting it at the END of a
+  transfer wedges the CIU before the SD stop command (board-verified:
+  CMD12/CMD0 time out right after a clean 1MB read).
+
+- DMA/IDMAC mode: reads verify clean, but the IDMAC was left enabled
+  with its descriptor table on the SPL stack; posted descriptor
+  writebacks could land after the caller reused that memory. Quiesce
+  the IDMAC (BMOD software reset) at the START of the next transfer,
+  where the CIU is provably idle - resetting it at the END of a
+  transfer wedges the CIU before the SD stop command (board-verified:
+  CMD12/CMD0 time out right after a clean 1MB read).
+- DMA/IDMAC mode (root cause of the silent corruption): FIFOTH.MSIZE
+  is the IDMAC AXI burst size; the mainline default (0x2, 8 transfers)
+  silently corrupts large DMA reads on rk3576. The shipping Rockchip
+  2017.09 driver programs 0x6 (128 transfers) - match it. Note the
+  FIT built by binman carries no hash subnodes, so the SPL "Checking
+  ... OK" verification is vacuous and never caught this.
+
+---
+diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
+index e71e400..2f32f29 100644
+--- a/drivers/mmc/dw_mmc.c
++++ b/drivers/mmc/dw_mmc.c
+@@ -162,9 +162,32 @@ static void dwmci_prepare_data(struct dwmci_host *host, struct mmc_data *data,
+ 	const u32 idmacl = virt_to_phys(cur_idmac) & 0xffffffff;
+ 	const u32 idmacu = (u64)virt_to_phys(cur_idmac) >> 32;
+ 	unsigned long ctrl;
++	unsigned int retry = 10000;
+ 
+ 	dwmci_wait_reset(host, DWMCI_CTRL_FIFO_RESET);
+ 
++	/*
++	 * Quiesce the IDMAC left enabled by the previous transfer: its
++	 * posted descriptor writebacks could otherwise land in the freshly
++	 * built descriptor table (stack allocated, same address every
++	 * time). Doing the software reset here is safe - the CIU is idle
++	 * and the previous command (including the SD stop command) has
++	 * long completed - while resetting it at the end of a transfer
++	 * wedges the CIU before the stop command (board-verified on
++	 * rk3576). The reset completes only once the internal state
++	 * machine is idle, so every pending descriptor access is done.
++	 */
++	ctrl = dwmci_readl(host, DWMCI_BMOD);
++	ctrl &= ~(DWMCI_BMOD_IDMAC_FB | DWMCI_BMOD_IDMAC_EN);
++	ctrl |= DWMCI_BMOD_IDMAC_RESET;
++	dwmci_writel(host, DWMCI_BMOD, ctrl);
++
++	while (--retry && (dwmci_readl(host, DWMCI_BMOD) &
++			   DWMCI_BMOD_IDMAC_RESET))
++		udelay(1);
++	if (!retry)
++		printf("%s: IDMAC reset timeout\n", __func__);
++
+ 	/* Clear IDMAC interrupt */
+ 	dwmci_writel(host, host->regs->idsts, 0xffffffff);
+ 
+@@ -223,7 +246,7 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
+ {
+ 	struct mmc *mmc = host->mmc;
+ 	int ret = 0;
+-	u32 timeout, mask, size, i, len = 0;
++	u32 timeout, mask, ctrl, size, i, len = 0;
+ 	u32 *buf = NULL;
+ 	ulong start = get_timer(0);
+ 
+@@ -244,7 +267,37 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
+ 		mask = dwmci_readl(host, DWMCI_RINTSTS);
+ 		/* Error during data transfer */
+ 		if (mask & (DWMCI_DATA_ERR | DWMCI_DATA_TOUT)) {
+-			debug("%s: DATA ERROR!\n", __func__);
++			int retry = 100;
++			u32 status;
++
++			printf("%s: data error RINTSTS=0x%08x fifo=%u\n",
++			       __func__, mask,
++			       (dwmci_readl(host, DWMCI_STATUS) >>
++				DWMCI_FIFO_SHIFT) & DWMCI_FIFO_MASK);
++			/*
++			 * A failed transfer can leave the CIU wedged (even the
++			 * next command times out). Reset the controller and
++			 * resume its internal clock so the caller's retries
++			 * get a working host, as the shipping Rockchip driver
++			 * does.
++			 */
++			udelay(1);
++			dwmci_wait_reset(host, DWMCI_RESET_ALL);
++			dwmci_writel(host, DWMCI_CMD, DWMCI_CMD_PRV_DAT_WAIT |
++				     DWMCI_CMD_UPD_CLK | DWMCI_CMD_START);
++			do {
++				status = dwmci_readl(host, DWMCI_CMD);
++				if (retry-- < 0)
++					break;
++				udelay(100);
++			} while (status & DWMCI_CMD_START);
++
++			if (!host->fifo_mode) {
++				ctrl = dwmci_readl(host, DWMCI_BMOD);
++				ctrl |= DWMCI_BMOD_IDMAC_RESET;
++				dwmci_writel(host, DWMCI_BMOD, ctrl);
++			}
++
+ 			ret = -EINVAL;
+ 			break;
+ 		}
+@@ -256,20 +309,41 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
+ 				dwmci_writel(host, DWMCI_RINTSTS,
+ 					     mask & (DWMCI_INTMSK_RXDR |
+ 						     DWMCI_INTMSK_DTO));
++				/*
++				 * Drain the RX FIFO with a tight spin on the
++				 * FIFO count: the FIFO only buffers
++				 * fifo_depth words while the card keeps
++				 * streaming, so sleeping between polls (the
++				 * generic dwmci_fifo_ready path) lets the card
++				 * overrun the FIFO and lose data. Bail out on
++				 * the overall timeout when no progress is
++				 * made.
++				 */
+ 				while (size) {
+-					ret = dwmci_fifo_ready(host,
+-							DWMCI_FIFO_EMPTY,
+-							&len);
+-					if (ret < 0)
+-						break;
+-
+-					len = (len >> DWMCI_FIFO_SHIFT) &
+-						    DWMCI_FIFO_MASK;
+-					len = min(size, len);
++					len = (dwmci_readl(host, DWMCI_STATUS) >>
++					       DWMCI_FIFO_SHIFT) &
++					       DWMCI_FIFO_MASK;
++					if (len > size)
++						len = size;
+ 					for (i = 0; i < len; i++)
+ 						*buf++ =
+ 						dwmci_readl(host, DWMCI_DATA);
+-					size = size > len ? (size - len) : 0;
++					size -= len;
++					if (len)
++						start = get_timer(0);
++
++					if (get_timer(start) > timeout) {
++						printf("%s: RX drain timeout, %u words lost\n",
++						       __func__, size);
++						ret = -ETIMEDOUT;
++						break;
++					}
++				}
++				if (ret)
++					break;
++				if (!size && (mask & DWMCI_INTMSK_DTO)) {
++					ret = 0;
++					break;
+ 				}
+ 			} else if (data->flags == MMC_DATA_WRITE &&
+ 				   (mask & DWMCI_INTMSK_TXDR)) {
+@@ -327,7 +401,7 @@ static int dwmci_dma_transfer(struct dwmci_host *host, uint flags,
+ 	ret = wait_for_bit_le32(host->ioaddr + host->regs->idsts, mask, true,
+ 				1000, false);
+ 	if (ret)
+-		debug("%s: DWMCI_IDINTEN mask 0x%x timeout\n", __func__, mask);
++		printf("%s: DWMCI_IDINTEN mask 0x%x timeout\n", __func__, mask);
+ 
+ 	/* Clear interrupts */
+ 	dwmci_writel(host, host->regs->idsts, DWMCI_IDINTEN_MASK);
+@@ -694,8 +768,15 @@ static void dwmci_init_fifo(struct dwmci_host *host)
+ 		host->fifo_depth = fifo_size;
+ 	}
+ 
++	/*
++	 * MSIZE also selects the IDMAC AXI burst size. The mainline value
++	 * (0x2, 8 transfers) silently corrupts large DMA reads on rk3576
++	 * (the data never reaches DDR intact while the transfer reports
++	 * done); the shipping Rockchip driver programs 0x6 (128 transfers)
++	 * on this generation - match it.
++	 */
+ 	fifo_thr = host->fifo_depth / 2;
+-	fifoth_val = MSIZE(0x2) | RX_WMARK(fifo_thr - 1) | TX_WMARK(fifo_thr);
++	fifoth_val = MSIZE(0x6) | RX_WMARK(fifo_thr - 1) | TX_WMARK(fifo_thr);
+ 	dwmci_writel(host, DWMCI_FIFOTH, fifoth_val);
+ }
+ 

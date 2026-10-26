@@ -22,11 +22,13 @@ CONFIG_DEBUG_UART_CLOCK=24000000
 CONFIG_SPL_SPI_FLASH_SUPPORT=y
 CONFIG_SPL_SPI=y
 CONFIG_PCI=y
-# Both NICs (RTL8125B) hang off PCIe on this board: enumerate in board_r so
-# they exist before the Net:/PXE legs; otherwise the first "Net:" probe finds
-# nothing (the distro nvme leg would enumerate lazily, but that is too late
-# for network boot, and pcie2x1l2's mainline reg-names also needed the vendor
-# override in the board u-boot.dtsi for its probe to find the resources).
+# Both NICs (RTL8125B) hang off PCIe on this board: CONFIG_PCI_INIT_R enumerates
+# them in board_r so the Net:/PXE legs and pcie2x1l2's mainline reg-names vendor
+# override in the board u-boot.dtsi keep working. The RTL8169 driver itself is
+# intentionally NOT enabled (2026-10-23, aligned with production 2017.09 which
+# ships no U-Boot ethernet): its warm-reboot probe path waits 20s+ for the NICs
+# to come back (power-cycle boots are unaffected), stalling every reboot at the
+# "Net:" stage. No U-Boot feature on this board needs an ethernet device.
 CONFIG_PCI_INIT_R=y
 CONFIG_DEBUG_UART=y
 CONFIG_FIT=y
@@ -166,7 +168,7 @@ CONFIG_SPI_FLASH_XMC=y
 CONFIG_SPI_FLASH_XTX=y
 CONFIG_SPI_FLASH_ZBIT=y
 CONFIG_SPI_FLASH_DATAFLASH=y
-CONFIG_RTL8169=y
+# CONFIG_RTL8169 is not set
 CONFIG_PHYLIB=y
 CONFIG_NVME_PCI=y
 CONFIG_PCIE_DW_ROCKCHIP=y

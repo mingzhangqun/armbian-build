@@ -639,13 +639,15 @@ function fallbackCopy(text, done) {
   ta.remove();
 }
 
-function curlScript(files) {
+function curlScript(files) { // 数据源不受信: 段清洗防穿越 + 单引号转义防注入
   const tag = state.tag;
-  const lines = ['# ' + tag + ' / ' + state.board + ' — ' + files.length + ' files',
+  const sq = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  const rel = f => [safeSeg(tag), ...f.path.split('/').map(safeSeg)].join('/');
+  const lines = ['# ' + tag.replace(/[\r\n]/g, ' ') + ' / ' + state.board + ' — ' + files.length + ' files',
                  '# Run from the target root; tree: tag/board/variant/category/[ota/]; rerun to resume'];
-  const dirs = [...new Set(files.map(f => tag + '/' + f.path.split('/').slice(0, -1).join('/')))].sort();
-  dirs.forEach(d => lines.push("mkdir -p '" + d + "'"));
-  files.forEach(f => lines.push("curl -fL --retry 3 -C - -o '" + tag + '/' + f.path + "' '" + f.url + "'"));
+  const dirs = [...new Set(files.map(f => rel(f).split('/').slice(0, -1).join('/')))].sort();
+  dirs.forEach(d => lines.push('mkdir -p ' + sq(d)));
+  files.forEach(f => lines.push('curl -fL --retry 3 -C - -o ' + sq(rel(f)) + ' ' + sq(f.url)));
   return lines.join('\n');
 }
 function aria2Entries(files, base) { // 目录树: base + tag/板卡/变体/类目/[ota/]
@@ -839,7 +841,6 @@ const idbKv = (mode, k, v) => new Promise((res, rej) => { // 轻量 KV(IndexedDB
   rq.onerror = () => rej(rq.error);
 });
 async function pickRootDir() { // 仅首次弹窗选择; 句柄记忆(IDB), 权限吊销时才重选
-  state.dlHandleReady = true;
   const okOrPrompt = async h => { // granted 直用; denied 提示并不再弹选择器; prompt 一键确认
     const p = await h.queryPermission({mode: 'readwrite'});
     if (p === 'granted') return h;
@@ -1156,7 +1157,7 @@ function dlPump() { // 动态并发调度: 按标题栏 Parallel 值补位, 启�
 async function downloadStructured(files) {
   const tag = state.tag;
   const root = await pickRootDir();
-  try { await root.getDirectoryHandle(tag, {create: true}); } // 探测: 句柄指向的目录已不存在时提前失败
+  try { await root.getDirectoryHandle(safeSeg(tag), {create: true}); } // 探测: 句柄失效提前失败; 路径与任务 segs 对齐
   catch (e) {
     state.dlRootHandle = null;
     try { await idbKv('readwrite', 'dlRoot', null); } catch (e2) {}

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * reComputer RK3588 DevKit board bits for the v5 u-boot dtsi chain.
+ * The SoC u-boot dtsi (rk3588s-u-boot.dtsi) defines sfc with bootph-all
+ * and generic flash children; the upstream dtsi chain has no sfc at all,
+ * so board sfc bits must live here, after the include.
+ */
+
+#include "rk3588-u-boot.dtsi"
+
+/* Board storage: SPI NOR on sfc (kernel dts: fspim2_pins, 50 MHz) */
+&sfc {
+	pinctrl-names = "default";
+	pinctrl-0 = <&fspim2_pins>;
+
+	flash@1 {
+		spi-max-frequency = <50000000>;
+	};
+};
+
+/* Same as rk3576: keep the pin group in the SPL dtb or pinctrl-0 dangles. */
+&fspim2_pins {
+	bootph-pre-ram;
+	bootph-some-ram;
+};

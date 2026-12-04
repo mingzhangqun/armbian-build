@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * reComputer RK3576 DevKit board bits for the v5 u-boot dtsi chain.
+ * The SoC u-boot dtsi defines sfc0 + flash@0(spi-nand)/flash@1(spi-nor)
+ * with bootph-all. Board dts flash@0 overrides land BEFORE the SoC dtsi
+ * append (cmd_dtc order), so the SoC values win — fix them here instead.
+ */
+
+#include "rk3576-u-boot.dtsi"
+
+/* Board storage: SPI NOR on sfc0 (kernel dts: fspi0_pins, 50 MHz) */
+&sfc0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&fspi0_pins>;
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		spi-max-frequency = <50000000>;
+	};
+};
+
+/* Pin group has no bootph upstream, so fdtgrep drops it from the SPL dtb
+ * and sfc0's pinctrl-0 phandle dangles — SPL then never muxes fspi0. */
+&fspi0_pins {
+	bootph-pre-ram;
+	bootph-some-ram;
+};
